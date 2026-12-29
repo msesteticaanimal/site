@@ -10,7 +10,7 @@ const MAX_LOGIN_ATTEMPTS = 5;
 // Limite do WebCrypto no runtime do Cloudflare Workers: 100.000 iterações.
 const PBKDF2_ITERATIONS = 100000;
 
-const ALLOWED_CATEGORIES = ['banho', 'tosa', 'higiene', 'vip', 'taxi'];
+const ALLOWED_CATEGORIES = ['banho', 'tosa', 'higiene', 'taxi'];
 const BOOKING_STATUSES = ['novo', 'em_andamento', 'concluido', 'cancelado'];
 
 const GEO_USER_AGENT = 'MSesteticaAnimal/1.0 (+https://msesteticaanimal.com.br)';
