@@ -1,0 +1,892 @@
+/* ==========================================================================
+   MS Estética Animal — Estilos Principais (Opção B: Híbrido Elegante)
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  font-size: 16px;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background-color: var(--color-cream-silk);
+  color: var(--color-coffee-ink);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-gold-metallic);
+  outline-offset: 2px;
+}
+
+.container {
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+/* ==========================================================================
+   Botões
+   ========================================================================== */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border-radius: var(--radius-pill);
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease, background-color 0.18s ease;
+}
+
+.btn:hover {
+  transform: translateY(-2px);
+}
+
+.btn-gold {
+  background: var(--gradient-gold-metallic);
+  color: var(--color-obsidian);
+}
+
+.btn-gold:hover {
+  filter: brightness(1.07);
+  box-shadow: var(--shadow-gold-glow);
+}
+
+.btn-outline-gold {
+  background-color: rgba(20, 15, 11, 0.85);
+  border-color: var(--color-bronze-dark);
+  color: var(--color-gold-champagne);
+}
+
+.btn-outline-gold:hover {
+  border-color: var(--color-gold-champagne);
+  background-color: var(--color-espresso);
+}
+
+.btn-whatsapp {
+  background-color: var(--color-wellness-green);
+  color: var(--color-cream-silk);
+}
+
+.btn-whatsapp:hover {
+  background-color: var(--color-wellness-green-hover);
+  box-shadow: var(--shadow-green-glow);
+}
+
+.btn-sm {
+  padding: 9px 16px;
+  font-size: 0.84rem;
+}
+
+/* ==========================================================================
+   Cabeçalho / Navbar (Obsidiana)
+   ========================================================================== */
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background-color: rgba(6, 5, 4, 0.94);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--color-bronze-border);
+  color: var(--color-ivory);
+}
+
+.nav-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 72px;
+}
+
+.brand-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-logo-thumb {
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--color-bronze-dark);
+}
+
+.brand-title {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--color-gold-champagne);
+}
+
+.brand-sub {
+  font-size: 0.74rem;
+  color: var(--color-sand-muted);
+  letter-spacing: 0.04em;
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nav-links a {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--color-sand-muted);
+  transition: color 0.18s ease;
+}
+
+.nav-links a:hover,
+.nav-links a.active {
+  color: var(--color-gold-champagne);
+}
+
+.nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mobile-toggle {
+  display: none;
+  background: var(--color-espresso);
+  border: 1px solid var(--color-bronze-dark);
+  color: var(--color-gold-champagne);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+/* ==========================================================================
+   Seção 1: Hero (Preto Obsidiana + Degradê da Logo)
+   ========================================================================== */
+
+.hero {
+  background: var(--gradient-hero-radial);
+  color: var(--color-ivory);
+  padding: 56px 0 68px;
+  border-bottom: 2px solid var(--color-bronze-dark);
+  position: relative;
+  overflow: hidden;
+}
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  align-items: center;
+  gap: 40px;
+}
+
+.hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-espresso);
+  border: 1px solid var(--color-bronze-dark);
+  color: var(--color-gold-champagne);
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin-bottom: 16px;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--color-wellness-green);
+  box-shadow: 0 0 0 3px rgba(46, 125, 91, 0.25);
+}
+
+.hero-title {
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 4vw, 3.1rem);
+  line-height: 1.15;
+  margin: 0 0 16px;
+  background: var(--gradient-gold-text);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.hero-text {
+  font-size: 1.05rem;
+  color: var(--color-sand-muted);
+  margin: 0 0 26px;
+  max-width: 540px;
+}
+
+.hero-ctas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 28px;
+}
+
+.hero-highlights {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-bronze-border);
+}
+
+.hero-stat strong {
+  display: block;
+  font-size: 0.95rem;
+  color: var(--color-gold-champagne);
+}
+
+.hero-stat span {
+  font-size: 0.8rem;
+  color: var(--color-sand-muted);
+}
+
+.hero-logo-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  border-radius: var(--radius-lg);
+  background: radial-gradient(circle at center, rgba(200, 149, 78, 0.10) 0%, rgba(6, 5, 4, 0.95) 72%);
+  border: 1px solid var(--color-bronze-border);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+.hero-logo-card img {
+  width: 100%;
+  max-width: 360px;
+  border-radius: var(--radius-md);
+}
+
+/* ==========================================================================
+   Seções Claras & Alternadas (Creme Seda & Areia Clara)
+   ========================================================================== */
+
+.section {
+  padding: 68px 0;
+}
+
+.section-cream {
+  background-color: var(--color-cream-silk);
+}
+
+.section-sand {
+  background-color: var(--color-sand-light);
+  border-top: 1px solid var(--color-border-light);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.section-dark {
+  background-color: var(--color-obsidian);
+  color: var(--color-ivory);
+}
+
+.section-header {
+  text-align: center;
+  max-width: 660px;
+  margin: 0 auto 38px;
+}
+
+.section-eyebrow {
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--color-gold-ink);
+  margin-bottom: 8px;
+}
+
+.section-dark .section-eyebrow {
+  color: var(--color-gold-metallic);
+}
+
+.section-title {
+  font-family: var(--font-display);
+  font-size: clamp(1.65rem, 3vw, 2.25rem);
+  margin: 0 0 10px;
+  line-height: 1.2;
+}
+
+.section-desc {
+  margin: 0;
+  color: var(--color-coffee-muted);
+  font-size: 0.98rem;
+}
+
+.section-dark .section-desc {
+  color: var(--color-sand-muted);
+}
+
+/* ==========================================================================
+   Filtros (Serviços e Galeria)
+   ========================================================================== */
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 28px;
+}
+
+.filter-btn {
+  cursor: pointer;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-light);
+  background-color: var(--color-white-warm);
+  color: var(--color-coffee-body);
+  font-size: 0.85rem;
+  font-weight: 600;
+  transition: all 0.16s ease;
+}
+
+.filter-btn:hover {
+  border-color: var(--color-gold-metallic);
+}
+
+.filter-btn.active {
+  background-color: var(--color-coffee-ink);
+  color: var(--color-gold-champagne);
+  border-color: var(--color-coffee-ink);
+}
+
+/* ==========================================================================
+   Seção 2: Catálogo de Serviços
+   ========================================================================== */
+
+.services-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.service-card {
+  background-color: var(--color-white-warm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  padding: 24px;
+  box-shadow: var(--shadow-card-light);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+
+.service-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--color-gold-metallic);
+}
+
+.service-card.featured {
+  background-color: var(--color-sand-light);
+  border: 2px solid var(--color-gold-metallic);
+}
+
+.service-card.hidden {
+  display: none;
+}
+
+.service-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.service-cat {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-gold-ink);
+}
+
+.vip-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-coffee-ink);
+  color: var(--color-gold-champagne);
+}
+
+.service-card h3 {
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  margin: 6px 0 8px;
+  color: var(--color-coffee-ink);
+}
+
+.service-card p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--color-coffee-body);
+}
+
+.service-list {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  font-size: 0.85rem;
+  color: var(--color-coffee-muted);
+}
+
+.service-list li + li {
+  margin-top: 4px;
+}
+
+.service-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border-light);
+}
+
+.service-price {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--color-gold-ink);
+}
+
+/* ==========================================================================
+   Seção 3: Diferenciais e Estrutura
+   ========================================================================== */
+
+.features-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.feature-card {
+  background-color: var(--color-white-warm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  padding: 22px;
+  box-shadow: var(--shadow-card-light);
+}
+
+.feature-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background-color: var(--color-obsidian);
+  border: 1px solid var(--color-bronze-dark);
+  color: var(--color-gold-champagne);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  margin-bottom: 14px;
+}
+
+.feature-card h3 {
+  font-size: 1.02rem;
+  margin: 0 0 6px;
+  color: var(--color-coffee-ink);
+}
+
+.feature-card p {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--color-coffee-body);
+}
+
+/* ==========================================================================
+   Seção 4: Galeria de Resultados
+   ========================================================================== */
+
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.gallery-card {
+  background-color: var(--color-white-warm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  box-shadow: var(--shadow-card-light);
+}
+
+.gallery-card.hidden {
+  display: none;
+}
+
+.gallery-visual {
+  height: 190px;
+  background: radial-gradient(circle at center, #1C1108 0%, #060504 80%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  text-align: center;
+  color: var(--color-gold-champagne);
+  border-bottom: 2px solid var(--color-gold-metallic);
+  position: relative;
+}
+
+.gallery-tag {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background-color: rgba(20, 15, 11, 0.9);
+  border: 1px solid var(--color-bronze-dark);
+  color: var(--color-gold-champagne);
+}
+
+.gallery-body {
+  padding: 16px;
+}
+
+.gallery-body h3 {
+  margin: 0 0 4px;
+  font-size: 0.98rem;
+  color: var(--color-coffee-ink);
+}
+
+.gallery-body p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--color-coffee-muted);
+}
+
+/* ==========================================================================
+   Seção 5: Depoimentos e FAQ
+   ========================================================================== */
+
+.social-faq-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 32px;
+  align-items: start;
+}
+
+.testimonials-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.testimonial-card {
+  background-color: var(--color-white-warm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  box-shadow: var(--shadow-card-light);
+}
+
+.stars {
+  color: var(--color-gold-metallic);
+  font-size: 0.95rem;
+  letter-spacing: 2px;
+  margin-bottom: 8px;
+}
+
+.testimonial-card p {
+  margin: 0 0 10px;
+  font-size: 0.92rem;
+  color: var(--color-coffee-body);
+  font-style: italic;
+}
+
+.testimonial-author {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--color-coffee-ink);
+}
+
+.faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.faq-item {
+  background-color: var(--color-white-warm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.faq-trigger {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.94rem;
+  color: var(--color-coffee-ink);
+}
+
+.faq-icon {
+  color: var(--color-gold-ink);
+  font-size: 1.15rem;
+  transition: transform 0.2s ease;
+}
+
+.faq-trigger[aria-expanded="true"] .faq-icon {
+  transform: rotate(45deg);
+}
+
+.faq-panel {
+  padding: 0 18px 16px;
+  font-size: 0.88rem;
+  color: var(--color-coffee-body);
+  display: none;
+}
+
+.faq-panel.open {
+  display: block;
+}
+
+/* ==========================================================================
+   Seção 6: Agendamento Rápido e Contato (Obsidiana)
+   ========================================================================== */
+
+.contact-grid {
+  display: grid;
+  grid-template-columns: 0.95fr 1.05fr;
+  gap: 32px;
+  align-items: start;
+}
+
+.contact-info-card,
+.booking-form-card {
+  background-color: var(--color-espresso);
+  border: 1px solid var(--color-bronze-border);
+  border-radius: var(--radius-lg);
+  padding: 28px;
+}
+
+.info-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 20px 0 24px;
+}
+
+.info-item strong {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--color-gold-champagne);
+  margin-bottom: 2px;
+}
+
+.info-item span {
+  font-size: 0.92rem;
+  color: var(--color-sand-muted);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-field.full {
+  grid-column: 1 / -1;
+}
+
+.form-field label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--color-gold-champagne);
+}
+
+.form-field input,
+.form-field select,
+.form-field textarea {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-bronze-dark);
+  background-color: var(--color-obsidian);
+  color: var(--color-ivory);
+  font-size: 0.9rem;
+}
+
+.form-field input::placeholder,
+.form-field textarea::placeholder {
+  color: #8E7F6B;
+}
+
+.form-note {
+  margin-top: 10px;
+  font-size: 0.78rem;
+  color: var(--color-sand-muted);
+}
+
+/* ==========================================================================
+   Rodapé e Botão Flutuante de WhatsApp
+   ========================================================================== */
+
+.site-footer {
+  background-color: #030202;
+  border-top: 1px solid var(--color-bronze-border);
+  color: var(--color-sand-muted);
+  padding: 26px 0;
+  font-size: 0.84rem;
+}
+
+.footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.whatsapp-float {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-wellness-green);
+  color: var(--color-cream-silk);
+  font-size: 0.88rem;
+  font-weight: 700;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  transition: transform 0.18s ease, background-color 0.18s ease;
+}
+
+.whatsapp-float:hover {
+  transform: translateY(-2px);
+  background-color: var(--color-wellness-green-hover);
+}
+
+/* ==========================================================================
+   Responsividade
+   ========================================================================== */
+
+@media (max-width: 980px) {
+  .hero-grid,
+  .social-faq-grid,
+  .contact-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .services-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .features-grid,
+  .gallery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .mobile-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .nav-links,
+  .nav-actions {
+    display: none;
+  }
+
+  .site-header.nav-open .nav-links {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    padding: 14px 0 8px;
+    border-top: 1px solid var(--color-bronze-border);
+  }
+
+  .site-header.nav-open .nav-inner {
+    flex-wrap: wrap;
+    padding: 12px 0;
+  }
+
+  .services-grid,
+  .features-grid,
+  .gallery-grid,
+  .form-grid,
+  .hero-highlights {
+    grid-template-columns: 1fr;
+  }
+}
