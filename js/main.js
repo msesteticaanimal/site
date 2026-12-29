@@ -11,13 +11,72 @@ function buildWhatsAppUrl(message) {
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
+const serviceState = {
+  services: new Map(),
+  activeFilter: 'todos',
+  quote: null,
+  quoteAddress: '',
+  submitting: false,
+};
+
+const currencyFormatter = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+});
+
+function formatBRL(cents) {
+  return currencyFormatter.format((Number(cents) || 0) / 100);
+}
+
+function formatKm(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '0';
+  return number
+    .toFixed(2)
+    .replace('.', ',')
+    .replace(/,00$/, '')
+    .replace(/(,\d)0$/, '$1');
+}
+
+function makeElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+async function readJsonResponse(response) {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+async function postJson(url, body) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await readJsonResponse(response);
+  if (!response.ok || !data || !data.ok) {
+    throw new Error((data && data.error) || 'Não foi possível concluir a solicitação. Tente novamente.');
+  }
+  return data;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   initYear();
   initMobileNav();
   initServiceFilters();
   initGalleryFilters();
   initFaqAccordion();
-  initBookingActions();
+  initBookingFlow();
+  loadServices();
 });
 
 function initYear() {
@@ -47,22 +106,43 @@ function initMobileNav() {
   });
 }
 
+function applyServiceFilter(filter) {
+  const grid = document.getElementById('services-grid');
+  if (!grid) return;
+
+  serviceState.activeFilter = filter;
+  const cards = grid.querySelectorAll('[data-service-category]');
+  let visibleCount = 0;
+
+  cards.forEach((card) => {
+    const categories = (card.getAttribute('data-service-category') || '').split(/\s+/);
+    const show = filter === 'todos' || categories.includes(filter);
+    card.classList.toggle('hidden', !show);
+    if (show) visibleCount += 1;
+  });
+
+  let emptyMessage = grid.querySelector('.services-empty');
+  if (visibleCount === 0) {
+    if (!emptyMessage) {
+      emptyMessage = makeElement('p', 'services-empty', 'Nenhum serviço disponível nesta categoria no momento.');
+      grid.appendChild(emptyMessage);
+    }
+    emptyMessage.hidden = false;
+  } else if (emptyMessage) {
+    emptyMessage.hidden = true;
+  }
+}
+
 function initServiceFilters() {
   const buttons = document.querySelectorAll('[data-service-filter]');
-  const cards = document.querySelectorAll('[data-service-category]');
 
   buttons.forEach((btn) => {
     btn.addEventListener('click', () => {
-      const filter = btn.getAttribute('data-service-filter');
+      const filter = btn.getAttribute('data-service-filter') || 'todos';
 
       buttons.forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
-
-      cards.forEach((card) => {
-        const categories = (card.getAttribute('data-service-category') || '').split(' ');
-        const show = filter === 'todos' || categories.includes(filter);
-        card.classList.toggle('hidden', !show);
-      });
+      applyServiceFilter(filter);
     });
   });
 }
@@ -110,20 +190,275 @@ function initFaqAccordion() {
   });
 }
 
-function initBookingActions() {
+/* --------------------------------------------------------------------------
+   Catálogo de serviços (carregado do banco D1 via API)
+   -------------------------------------------------------------------------- */
+
+function createServiceCard(service) {
+  const article = makeElement('article', `service-card${service.featured ? ' featured' : ''}`);
+  article.dataset.serviceId = String(service.id);
+  article.dataset.serviceCategory = Array.isArray(service.categories)
+    ? service.categories.join(' ')
+    : String(service.categories || '');
+
+  const body = makeElement('div');
+  const top = makeElement('div', 'service-top');
+  top.appendChild(makeElement('span', 'service-cat', service.categoryLabel || 'Serviço'));
+  if (service.badge) {
+    top.appendChild(makeElement('span', 'vip-badge', service.badge));
+  }
+  body.appendChild(top);
+  body.appendChild(makeElement('h3', '', service.name));
+  if (service.description) {
+    body.appendChild(makeElement('p', '', service.description));
+  }
+
+  const features = Array.isArray(service.features) ? service.features.filter(Boolean) : [];
+  if (features.length) {
+    const list = makeElement('ul', 'service-list');
+    features.forEach((feature) => list.appendChild(makeElement('li', '', feature)));
+    body.appendChild(list);
+  }
+
+  const footer = makeElement('div', 'service-footer');
+  footer.appendChild(makeElement('span', 'service-price', service.priceLabel || 'Sob consulta'));
+  const button = makeElement('button', 'btn btn-gold btn-sm', 'Agendar');
+  button.type = 'button';
+  button.dataset.bookServiceId = String(service.id);
+  footer.appendChild(button);
+
+  article.appendChild(body);
+  article.appendChild(footer);
+  return article;
+}
+
+function renderServicesGrid(services) {
+  const grid = document.getElementById('services-grid');
+  if (!grid) return;
+
+  grid.replaceChildren();
+  if (!services.length) {
+    grid.appendChild(
+      makeElement('p', 'services-empty', 'Nenhum serviço disponível para agendamento no momento.')
+    );
+    return;
+  }
+
+  services.forEach((service) => grid.appendChild(createServiceCard(service)));
+  applyServiceFilter(serviceState.activeFilter);
+}
+
+function populateServiceSelect(services) {
+  const select = document.getElementById('service-select');
+  if (!select) return;
+
+  const previousValue = select.value;
+  select.replaceChildren();
+
+  if (!services.length) {
+    const option = makeElement('option', '', 'Nenhum serviço disponível no momento');
+    option.value = '';
+    option.disabled = true;
+    option.selected = true;
+    select.appendChild(option);
+    select.disabled = true;
+    syncTaxiFields();
+    return;
+  }
+
+  select.disabled = false;
+  services.forEach((service) => {
+    const option = makeElement('option', '', service.name);
+    option.value = String(service.id);
+    if (service.isTaxi) option.dataset.taxi = 'true';
+    select.appendChild(option);
+  });
+
+  if (services.some((service) => String(service.id) === previousValue)) {
+    select.value = previousValue;
+  }
+  syncTaxiFields();
+}
+
+async function loadServices() {
+  try {
+    const response = await fetch('/api/services', { headers: { Accept: 'application/json' } });
+    const data = await readJsonResponse(response);
+    if (!response.ok || !data || !data.ok || !Array.isArray(data.services)) {
+      throw new Error('Resposta inválida do catálogo de serviços.');
+    }
+
+    serviceState.services.clear();
+    data.services.forEach((service) => {
+      if (service && Number.isInteger(Number(service.id))) {
+        serviceState.services.set(Number(service.id), service);
+      }
+    });
+
+    const services = Array.from(serviceState.services.values());
+    renderServicesGrid(services);
+    populateServiceSelect(services);
+  } catch (error) {
+    console.warn('Catálogo dinâmico indisponível; mantendo os serviços locais.', error);
+    buildStateFromStaticMarkup();
+  }
+}
+
+function buildStateFromStaticMarkup() {
+  const select = document.getElementById('service-select');
+  const grid = document.getElementById('services-grid');
+  if (!select || !grid) return;
+
+  serviceState.services.clear();
+  select.querySelectorAll('option').forEach((option) => {
+    const id = Number(option.value);
+    if (!Number.isInteger(id) || id <= 0) return;
+
+    const card = grid.querySelector(`[data-service-id="${id}"]`);
+    const categories = card ? (card.dataset.serviceCategory || '').split(/\s+/).filter(Boolean) : [];
+    serviceState.services.set(id, {
+      id,
+      name: option.textContent.trim(),
+      isTaxi: option.dataset.taxi === 'true' || categories.includes('taxi'),
+      categories,
+    });
+  });
+  syncTaxiFields();
+}
+
+/* --------------------------------------------------------------------------
+   Agendamento + Táxi Pet
+   -------------------------------------------------------------------------- */
+
+function getSelectedService() {
+  const select = document.getElementById('service-select');
+  if (!select) return null;
+  const id = Number(select.value);
+  if (!Number.isInteger(id)) return null;
+  return serviceState.services.get(id) || null;
+}
+
+function syncTaxiFields() {
+  const taxiFields = document.getElementById('taxi-fields');
+  const taxiAddress = document.getElementById('taxi-address');
+  if (!taxiFields || !taxiAddress) return;
+
+  const service = getSelectedService();
+  const isTaxi = Boolean(service && service.isTaxi);
+  taxiFields.hidden = !isTaxi;
+  taxiAddress.required = isTaxi;
+
+  if (!isTaxi) {
+    clearQuote();
+  }
+}
+
+function clearQuote() {
+  serviceState.quote = null;
+  serviceState.quoteAddress = '';
+  const quoteEl = document.getElementById('taxi-quote');
+  if (quoteEl) {
+    quoteEl.hidden = true;
+    quoteEl.replaceChildren();
+  }
+}
+
+function renderQuote(quote) {
+  const quoteEl = document.getElementById('taxi-quote');
+  if (!quoteEl || !quote) return;
+
+  quoteEl.replaceChildren();
+
+  const summary = makeElement('div');
+  summary.appendChild(makeElement('strong', '', 'Distância (ida): '));
+  summary.appendChild(document.createTextNode(`${formatKm(quote.distanceKm)} km`));
+  if (quote.roundTrip) {
+    summary.appendChild(document.createTextNode(' • '));
+    summary.appendChild(makeElement('strong', '', 'Ida e volta: '));
+    summary.appendChild(document.createTextNode(`${formatKm(quote.billedDistanceKm)} km`));
+  }
+  summary.appendChild(document.createTextNode(' • '));
+  summary.appendChild(makeElement('strong', '', 'Tempo estimado: '));
+  summary.appendChild(document.createTextNode(`${quote.durationMin} min`));
+  quoteEl.appendChild(summary);
+
+  quoteEl.appendChild(
+    makeElement('div', 'taxi-quote-price', `Valor estimado: ${formatBRL(quote.estimatedPriceCents)}`)
+  );
+
+  if (quote.outsideArea) {
+    quoteEl.appendChild(
+      makeElement(
+        'div',
+        'taxi-quote-warning',
+        `Endereço fora do raio padrão de ${formatKm(quote.maxDistanceKm)} km. A equipe confirmará se será possível atender.`
+      )
+    );
+  }
+
+  if (quote.resolvedAddress) {
+    quoteEl.appendChild(
+      makeElement('div', 'taxi-quote-resolved', `Endereço localizado: ${quote.resolvedAddress}`)
+    );
+  }
+  if (quote.priceNote) {
+    quoteEl.appendChild(makeElement('div', 'taxi-quote-note', quote.priceNote));
+  }
+
+  quoteEl.hidden = false;
+}
+
+function showFeedback(message, type = '') {
+  const feedback = document.getElementById('form-feedback');
+  if (!feedback) return;
+  feedback.textContent = message || '';
+  feedback.className = `form-note${type ? ` is-${type}` : ''}`;
+}
+
+function setSubmitting(isSubmitting) {
+  serviceState.submitting = isSubmitting;
+  const submitButton = document.getElementById('booking-submit');
+  if (!submitButton) return;
+  submitButton.disabled = isSubmitting;
+  submitButton.textContent = isSubmitting ? 'Enviando...' : 'Enviar Agendamento no WhatsApp';
+}
+
+async function requestTaxiQuoteFromApi(address) {
+  const data = await postJson('/api/taxi/quote', { address });
+  if (!data.quote) {
+    throw new Error('Não foi possível calcular o valor para esse endereço.');
+  }
+  serviceState.quote = data.quote;
+  serviceState.quoteAddress = address;
+  renderQuote(data.quote);
+  return data.quote;
+}
+
+function initBookingFlow() {
+  const grid = document.getElementById('services-grid');
   const serviceSelect = document.getElementById('service-select');
   const bookingSection = document.getElementById('agendamento');
-  const bookButtons = document.querySelectorAll('[data-book-service]');
   const form = document.getElementById('booking-form');
-  const feedback = document.getElementById('form-feedback');
   const quickLinks = document.querySelectorAll('[data-whatsapp-quick]');
+  const taxiAddress = document.getElementById('taxi-address');
+  const taxiQuoteBtn = document.getElementById('taxi-quote-btn');
+  const fallbackLink = document.getElementById('whatsapp-fallback-link');
 
-  bookButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const chosen = btn.getAttribute('data-book-service');
-      if (serviceSelect && chosen) {
-        serviceSelect.value = chosen;
+  // Garante funcionamento imediato com o catálogo local enquanto a API responde
+  buildStateFromStaticMarkup();
+
+  if (grid) {
+    grid.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target.closest('[data-book-service-id]') : null;
+      if (!target) return;
+
+      const id = target.getAttribute('data-book-service-id');
+      if (serviceSelect && id) {
+        serviceSelect.value = id;
+        syncTaxiFields();
       }
+      if (fallbackLink) fallbackLink.hidden = true;
+      showFeedback('');
       if (bookingSection) {
         bookingSection.scrollIntoView({ behavior: 'smooth' });
       }
@@ -132,7 +467,56 @@ function initBookingActions() {
         setTimeout(() => tutorInput.focus(), 350);
       }
     });
-  });
+  }
+
+  if (serviceSelect) {
+    serviceSelect.addEventListener('change', () => {
+      syncTaxiFields();
+      showFeedback('');
+      if (fallbackLink) fallbackLink.hidden = true;
+    });
+  }
+
+  if (taxiAddress) {
+    taxiAddress.addEventListener('input', () => {
+      if (serviceState.quote && taxiAddress.value.trim() !== serviceState.quoteAddress) {
+        clearQuote();
+        showFeedback('Endereço alterado. Calcule novamente o valor do Táxi Pet.');
+      }
+    });
+  }
+
+  if (taxiQuoteBtn && taxiAddress) {
+    taxiQuoteBtn.addEventListener('click', async () => {
+      const address = taxiAddress.value.trim();
+      if (address.length < 5) {
+        clearQuote();
+        showFeedback('Informe o endereço completo com rua, número, bairro e cidade.', 'error');
+        taxiAddress.focus();
+        return;
+      }
+      if (fallbackLink) fallbackLink.hidden = true;
+
+      taxiQuoteBtn.disabled = true;
+      taxiQuoteBtn.textContent = 'Calculando...';
+      showFeedback('Consultando o mapa e calculando a distância...');
+
+      try {
+        const quote = await requestTaxiQuoteFromApi(address);
+        showFeedback(
+          quote.outsideArea
+            ? 'Distância calculada. O endereço está fora do raio padrão; a equipe confirmará o atendimento.'
+            : 'Distância e valor estimado calculados com sucesso.'
+        );
+      } catch (error) {
+        clearQuote();
+        showFeedback(error.message || 'Não foi possível calcular o valor agora.', 'error');
+      } finally {
+        taxiQuoteBtn.disabled = false;
+        taxiQuoteBtn.textContent = 'Calcular valor';
+      }
+    });
+  }
 
   // Botões/links de WhatsApp apontam direto para o wa.me com mensagem pronta
   const quickMessage = 'Olá! Gostaria de agendar um horário na MS Estética Animal.';
@@ -142,31 +526,86 @@ function initBookingActions() {
     link.setAttribute('rel', 'noopener');
   });
 
-  if (form) {
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
+  if (!form) return;
 
-      const tutor = document.getElementById('tutor-name').value.trim();
-      const pet = document.getElementById('pet-name').value.trim();
-      const petType = document.getElementById('pet-type').value;
-      const service = document.getElementById('service-select').value;
-      const period = document.getElementById('preferred-period').value.trim() || 'A combinar';
-      const breed = document.getElementById('pet-breed').value.trim() || 'Não informada';
-      const notes = document.getElementById('pet-notes').value.trim() || 'Nenhuma';
+  form.addEventListener('input', (event) => {
+    if (event.target && event.target.id !== 'taxi-address' && fallbackLink) {
+      fallbackLink.hidden = true;
+    }
+  });
 
-      const message = [
-        'Olá, MS Estética Animal! Gostaria de solicitar um agendamento:',
-        `• Tutor(a): ${tutor}`,
-        `• Pet: ${pet} (${petType} | Raça: ${breed})`,
-        `• Serviço: ${service}`,
-        `• Dia/Turno preferido: ${period}`,
-        `• Observações: ${notes}`
-      ].join('\n');
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (serviceState.submitting) return;
 
-      window.open(buildWhatsAppUrl(message), '_blank', 'noopener');
-      if (feedback) {
-        feedback.textContent = 'Abrindo WhatsApp com os dados preenchidos...';
+    const service = getSelectedService();
+    if (!service) {
+      showFeedback('Selecione um serviço para continuar.', 'error');
+      return;
+    }
+
+    const payload = {
+      tutorName: document.getElementById('tutor-name').value.trim(),
+      petName: document.getElementById('pet-name').value.trim(),
+      petType: document.getElementById('pet-type').value,
+      serviceId: service.id,
+      preferredPeriod: document.getElementById('preferred-period').value.trim(),
+      petBreed: document.getElementById('pet-breed').value.trim(),
+      notes: document.getElementById('pet-notes').value.trim(),
+    };
+
+    if (service.isTaxi) {
+      const address = taxiAddress ? taxiAddress.value.trim() : '';
+      if (address.length < 5) {
+        clearQuote();
+        showFeedback('Informe o endereço completo para o Táxi Pet.', 'error');
+        if (taxiAddress) taxiAddress.focus();
+        return;
       }
-    });
-  }
+      payload.address = address;
+    }
+
+    // Abre a aba no clique (evita bloqueador de pop-up) e só navega após a API responder
+    let whatsappWindow = null;
+    try {
+      whatsappWindow = window.open('about:blank', '_blank');
+      if (whatsappWindow) whatsappWindow.opener = null;
+    } catch {
+      whatsappWindow = null;
+    }
+
+    if (fallbackLink) fallbackLink.hidden = true;
+    showFeedback(service.isTaxi ? 'Calculando a rota e registrando sua solicitação...' : 'Registrando sua solicitação...');
+    setSubmitting(true);
+
+    try {
+      const data = await postJson('/api/bookings', payload);
+
+      if (data.booking && data.booking.quote) {
+        serviceState.quote = data.booking.quote;
+        serviceState.quoteAddress = payload.address || '';
+        renderQuote(data.booking.quote);
+      }
+
+      const whatsappUrl = buildWhatsAppUrl(data.whatsappMessage || 'Olá! Gostaria de agendar um horário.');
+      if (fallbackLink) {
+        fallbackLink.href = whatsappUrl;
+        fallbackLink.hidden = false;
+      }
+
+      if (whatsappWindow && !whatsappWindow.closed) {
+        whatsappWindow.location.href = whatsappUrl;
+        showFeedback('Solicitação registrada! Abrindo o WhatsApp com os dados preenchidos...', 'success');
+      } else {
+        showFeedback('Solicitação registrada! Clique em “Abrir WhatsApp” para enviar.', 'success');
+      }
+    } catch (error) {
+      if (whatsappWindow && !whatsappWindow.closed) {
+        whatsappWindow.close();
+      }
+      showFeedback(error.message || 'Não foi possível registrar a solicitação. Tente novamente.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  });
 }

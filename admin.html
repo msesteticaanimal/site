@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#060504" />
+  <title>Painel Administrativo — MS Estética Animal</title>
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="img/icons/favicon-32x32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="img/icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="css/palette.css" />
+  <link rel="stylesheet" href="css/admin.css" />
+</head>
+<body class="admin-body">
+  <header class="admin-topbar">
+    <div class="admin-topbar-inner">
+      <a class="admin-brand" href="/" title="Ir para o site">
+        <img src="img/logo.jpeg" alt="Logo MS Estética Animal" width="46" height="46" />
+        <span class="admin-brand-text">
+          <strong>MS Estética Animal</strong>
+          <small>Painel Administrativo</small>
+        </span>
+      </a>
+
+      <div class="admin-user-area" id="admin-user-area" hidden>
+        <span class="admin-user-email" id="admin-email"></span>
+        <a href="/" class="btn-admin btn-admin-ghost btn-admin-sm" target="_blank" rel="noopener">Ver site</a>
+        <button type="button" class="btn-admin btn-admin-ghost btn-admin-sm" id="change-password-open">Alterar senha</button>
+        <button type="button" class="btn-admin btn-admin-outline btn-admin-sm" id="logout-btn">Sair</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="admin-main">
+    <section class="admin-view" id="view-loading">
+      <div class="admin-card admin-message-card">
+        <p>Carregando painel...</p>
+      </div>
+    </section>
+
+    <!-- Login -->
+    <section class="admin-view" id="view-login" hidden>
+      <div class="admin-card admin-login-card">
+        <img class="admin-login-logo" src="img/logo-transparent-800.png" alt="MS Estética Animal" width="140" height="140" />
+        <span class="admin-eyebrow">Área restrita</span>
+        <h1>Painel Administrativo</h1>
+        <p class="admin-muted">
+          Entre para cadastrar serviços, configurar o Táxi Pet e acompanhar as solicitações de agendamento.
+        </p>
+
+        <form class="admin-form" id="login-form">
+          <div class="admin-field">
+            <label for="login-email">E-mail</label>
+            <input type="email" id="login-email" name="email" autocomplete="username" required placeholder="seu@email.com" />
+          </div>
+          <div class="admin-field">
+            <label for="login-password">Senha</label>
+            <input type="password" id="login-password" name="password" autocomplete="current-password" required placeholder="Sua senha" />
+          </div>
+          <p class="admin-alert admin-alert-error" id="login-error" role="alert" hidden></p>
+          <button type="submit" class="btn-admin btn-admin-gold" id="login-submit">Entrar no painel</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Troca obrigatória de senha no primeiro acesso -->
+    <section class="admin-view" id="view-force-password" hidden>
+      <div class="admin-card admin-login-card">
+        <span class="admin-eyebrow">Primeiro acesso</span>
+        <h1>Defina sua senha</h1>
+        <p class="admin-muted">
+          Por segurança, altere a senha inicial antes de acessar o painel. Use no mínimo 8 caracteres.
+        </p>
+
+        <form class="admin-form" id="force-password-form">
+          <div class="admin-field">
+            <label for="force-current-password">Senha inicial</label>
+            <input type="password" id="force-current-password" autocomplete="current-password" required />
+          </div>
+          <div class="admin-field">
+            <label for="force-new-password">Nova senha</label>
+            <input type="password" id="force-new-password" autocomplete="new-password" minlength="8" required />
+          </div>
+          <div class="admin-field">
+            <label for="force-confirm-password">Confirmar nova senha</label>
+            <input type="password" id="force-confirm-password" autocomplete="new-password" minlength="8" required />
+          </div>
+          <p class="admin-alert admin-alert-error" id="force-password-error" role="alert" hidden></p>
+          <button type="submit" class="btn-admin btn-admin-gold" id="force-password-submit">Salvar nova senha</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Painel -->
+    <section class="admin-view" id="view-dashboard" hidden>
+      <nav class="admin-tabs" aria-label="Seções do painel administrativo">
+        <button type="button" class="admin-tab active" data-admin-tab="services">Serviços</button>
+        <button type="button" class="admin-tab" data-admin-tab="taxi">Táxi Pet</button>
+        <button type="button" class="admin-tab" data-admin-tab="bookings">Solicitações</button>
+      </nav>
+
+      <!-- Serviços -->
+      <section class="admin-panel" id="panel-services">
+        <div class="admin-panel-head">
+          <div>
+            <h2>Serviços cadastrados</h2>
+            <p class="admin-muted">
+              Os serviços ativos aparecem automaticamente no catálogo do site e no formulário de agendamento.
+            </p>
+          </div>
+          <button type="button" class="btn-admin btn-admin-gold" id="new-service-btn">+ Novo serviço</button>
+        </div>
+        <p class="admin-alert admin-alert-error" id="services-alert" role="alert" hidden></p>
+        <div class="admin-list" id="services-list"></div>
+      </section>
+
+      <!-- Táxi Pet -->
+      <section class="admin-panel" id="panel-taxi" hidden>
+        <div class="admin-panel-head">
+          <div>
+            <h2>Configuração do Táxi Pet</h2>
+            <p class="admin-muted">
+              O cálculo usa a rota de carro entre a origem e o endereço do cliente (OpenStreetMap + OSRM).
+              Fórmula: bandeirada + (valor por km × distância cobrada), respeitando o valor mínimo.
+            </p>
+          </div>
+        </div>
+
+        <form class="admin-form admin-form-grid" id="taxi-settings-form">
+          <div class="admin-field admin-field-full">
+            <label for="taxi-origin-address">Endereço de origem (loja)</label>
+            <input type="text" id="taxi-origin-address" required minlength="5" maxlength="250" placeholder="Rua, número, bairro, cidade/UF" />
+            <small class="admin-hint" id="taxi-origin-resolved"></small>
+          </div>
+
+          <div class="admin-field">
+            <label for="taxi-base-fee">Bandeirada (R$)</label>
+            <input type="text" id="taxi-base-fee" inputmode="decimal" required placeholder="8,00" />
+          </div>
+          <div class="admin-field">
+            <label for="taxi-per-km">Valor por km (R$)</label>
+            <input type="text" id="taxi-per-km" inputmode="decimal" required placeholder="2,50" />
+          </div>
+          <div class="admin-field">
+            <label for="taxi-minimum-fee">Valor mínimo (R$)</label>
+            <input type="text" id="taxi-minimum-fee" inputmode="decimal" required placeholder="12,00" />
+          </div>
+          <div class="admin-field">
+            <label for="taxi-max-distance">Raio máximo de atendimento (km)</label>
+            <input type="number" id="taxi-max-distance" min="0" max="1000" step="0.1" required placeholder="25" />
+            <small class="admin-hint">Use 0 para não limitar. Acima do raio, o site avisa que a equipe confirmará o atendimento.</small>
+          </div>
+
+          <div class="admin-field admin-field-full">
+            <label class="admin-checkbox">
+              <input type="checkbox" id="taxi-round-trip" />
+              <span>Cobrar ida e volta (multiplicar a distância da rota por 2)</span>
+            </label>
+          </div>
+
+          <div class="admin-field admin-field-full">
+            <label for="taxi-price-note">Observação exibida junto ao valor</label>
+            <textarea id="taxi-price-note" rows="2" maxlength="250" placeholder="Ex.: Estimativa sujeita à confirmação da equipe."></textarea>
+          </div>
+
+          <p class="admin-alert admin-alert-error admin-field-full" id="taxi-settings-error" role="alert" hidden></p>
+
+          <div class="admin-form-actions admin-field-full">
+            <button type="submit" class="btn-admin btn-admin-gold" id="taxi-save-btn">Salvar configurações</button>
+            <span class="admin-hint">Ao alterar o endereço de origem, o mapa é consultado novamente.</span>
+          </div>
+        </form>
+      </section>
+
+      <!-- Solicitações -->
+      <section class="admin-panel" id="panel-bookings" hidden>
+        <div class="admin-panel-head">
+          <div>
+            <h2>Solicitações de agendamento</h2>
+            <p class="admin-muted">
+              Pedidos enviados pelo formulário do site. A conversa final acontece pelo WhatsApp.
+            </p>
+          </div>
+          <button type="button" class="btn-admin btn-admin-outline" id="refresh-bookings-btn">Atualizar</button>
+        </div>
+        <p class="admin-alert admin-alert-error" id="bookings-alert" role="alert" hidden></p>
+        <div class="admin-list" id="bookings-list"></div>
+      </section>
+    </section>
+  </main>
+
+  <!-- Modal: serviço -->
+  <div class="admin-modal-backdrop" id="service-modal" hidden>
+    <div class="admin-modal" role="dialog" aria-modal="true" aria-labelledby="service-modal-title">
+      <div class="admin-modal-header">
+        <h2 id="service-modal-title">Novo serviço</h2>
+        <button type="button" class="admin-modal-close" id="service-modal-close" aria-label="Fechar">×</button>
+      </div>
+
+      <form class="admin-form" id="service-form">
+        <input type="hidden" id="service-id" />
+
+        <div class="admin-form-grid">
+          <div class="admin-field">
+            <label for="service-name">Nome do serviço *</label>
+            <input type="text" id="service-name" required minlength="2" maxlength="120" placeholder="Ex.: Banho Relaxante" />
+          </div>
+          <div class="admin-field">
+            <label for="service-category-label">Categoria exibida no card *</label>
+            <input type="text" id="service-category-label" required minlength="2" maxlength="60" placeholder="Ex.: Banho & Spa" />
+          </div>
+
+          <fieldset class="admin-field admin-field-full admin-fieldset">
+            <legend>Categorias dos filtros do site *</legend>
+            <div class="admin-check-grid">
+              <label class="admin-checkbox"><input type="checkbox" name="service-category" value="banho" /><span>Banho</span></label>
+              <label class="admin-checkbox"><input type="checkbox" name="service-category" value="tosa" /><span>Tosa</span></label>
+              <label class="admin-checkbox"><input type="checkbox" name="service-category" value="higiene" /><span>Higiene &amp; Bem-Estar</span></label>
+              <label class="admin-checkbox"><input type="checkbox" name="service-category" value="vip" /><span>Pacotes VIP</span></label>
+              <label class="admin-checkbox"><input type="checkbox" name="service-category" value="taxi" /><span>Táxi Pet</span></label>
+            </div>
+          </fieldset>
+
+          <div class="admin-field admin-field-full">
+            <label for="service-description">Descrição</label>
+            <textarea id="service-description" rows="3" maxlength="1000" placeholder="Resumo exibido no card do serviço."></textarea>
+          </div>
+
+          <div class="admin-field admin-field-full">
+            <label for="service-features">Destaques do serviço (um por linha)</label>
+            <textarea id="service-features" rows="4" placeholder="Ex.: Água morna na temperatura ideal&#10;Limpeza de ouvidos e corte de unhas"></textarea>
+          </div>
+
+          <div class="admin-field">
+            <label for="service-price-label">Texto de preço</label>
+            <input type="text" id="service-price-label" maxlength="80" placeholder="Ex.: Sob consulta por porte" />
+          </div>
+          <div class="admin-field">
+            <label for="service-badge">Selo (opcional)</label>
+            <input type="text" id="service-badge" maxlength="40" placeholder="Ex.: Mais Pedido" />
+          </div>
+          <div class="admin-field">
+            <label for="service-sort-order">Ordem de exibição</label>
+            <input type="number" id="service-sort-order" step="1" min="-9999" max="9999" value="0" />
+          </div>
+
+          <div class="admin-field admin-field-full">
+            <div class="admin-check-row">
+              <label class="admin-checkbox"><input type="checkbox" id="service-active" checked /><span>Ativo (visível no site)</span></label>
+              <label class="admin-checkbox"><input type="checkbox" id="service-featured" /><span>Destaque</span></label>
+              <label class="admin-checkbox"><input type="checkbox" id="service-is-taxi" /><span>É o serviço de Táxi Pet (pede endereço e calcula rota)</span></label>
+            </div>
+          </div>
+        </div>
+
+        <p class="admin-alert admin-alert-error" id="service-form-error" role="alert" hidden></p>
+
+        <div class="admin-form-actions">
+          <button type="submit" class="btn-admin btn-admin-gold" id="service-save-btn">Salvar serviço</button>
+          <button type="button" class="btn-admin btn-admin-ghost" id="service-modal-cancel">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: alterar senha -->
+  <div class="admin-modal-backdrop" id="password-modal" hidden>
+    <div class="admin-modal admin-modal-sm" role="dialog" aria-modal="true" aria-labelledby="password-modal-title">
+      <div class="admin-modal-header">
+        <h2 id="password-modal-title">Alterar senha</h2>
+        <button type="button" class="admin-modal-close" id="password-modal-close" aria-label="Fechar">×</button>
+      </div>
+
+      <form class="admin-form" id="change-password-form">
+        <div class="admin-field">
+          <label for="change-current-password">Senha atual</label>
+          <input type="password" id="change-current-password" autocomplete="current-password" required />
+        </div>
+        <div class="admin-field">
+          <label for="change-new-password">Nova senha (mínimo 8 caracteres)</label>
+          <input type="password" id="change-new-password" autocomplete="new-password" minlength="8" required />
+        </div>
+        <div class="admin-field">
+          <label for="change-confirm-password">Confirmar nova senha</label>
+          <input type="password" id="change-confirm-password" autocomplete="new-password" minlength="8" required />
+        </div>
+        <p class="admin-alert admin-alert-error" id="change-password-error" role="alert" hidden></p>
+        <div class="admin-form-actions">
+          <button type="submit" class="btn-admin btn-admin-gold" id="change-password-submit">Salvar nova senha</button>
+          <button type="button" class="btn-admin btn-admin-ghost" id="password-modal-cancel">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="admin-toast" id="admin-toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="js/admin.js"></script>
+</body>
+</html>

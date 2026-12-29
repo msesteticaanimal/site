@@ -1,0 +1,17 @@
+# Arquivos internos que não devem ser servidos como assets públicos
+.git
+.gitignore
+.assetsignore
+.wrangler
+.dev.vars
+.env
+node_modules
+src
+migrations
+scripts
+tests
+README.md
+LICENSE
+wrangler.jsonc
+package.json
+package-lock.json

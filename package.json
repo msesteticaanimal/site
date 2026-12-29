@@ -1,0 +1,16 @@
+{
+  "name": "site-ms",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Site da MS Estética Animal — Banho e Tosa (Cloudflare Workers + D1)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply msestetica-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply msestetica-db --remote",
+    "check": "node --check js/main.js && node --check js/admin.js && node --input-type=module --check < src/worker.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}

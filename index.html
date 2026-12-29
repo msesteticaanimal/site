@@ -111,10 +111,11 @@
           <button type="button" class="filter-btn" data-service-filter="tosa">Tosa</button>
           <button type="button" class="filter-btn" data-service-filter="higiene">Higiene &amp; Bem-Estar</button>
           <button type="button" class="filter-btn" data-service-filter="vip">Pacotes VIP</button>
+          <button type="button" class="filter-btn" data-service-filter="taxi">Táxi Pet</button>
         </div>
 
-        <div class="services-grid">
-          <article class="service-card" data-service-category="banho">
+        <div class="services-grid" id="services-grid">
+          <article class="service-card" data-service-id="1" data-service-category="banho">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho</span>
@@ -129,11 +130,11 @@
             </div>
             <div class="service-footer">
               <span class="service-price">Sob consulta por porte</span>
-              <button type="button" class="btn btn-gold btn-sm" data-book-service="Banho Tradicional & Perfumado">Agendar</button>
+              <button type="button" class="btn btn-gold btn-sm" data-book-service-id="1">Agendar</button>
             </div>
           </article>
 
-          <article class="service-card featured" data-service-category="tosa vip">
+          <article class="service-card featured" data-service-id="2" data-service-category="tosa vip">
             <div>
               <div class="service-top">
                 <span class="service-cat">Tosa Especializada</span>
@@ -149,11 +150,11 @@
             </div>
             <div class="service-footer">
               <span class="service-price">Sob consulta por porte</span>
-              <button type="button" class="btn btn-gold btn-sm" data-book-service="Tosa na Tesoura & Padrão da Raça">Agendar</button>
+              <button type="button" class="btn btn-gold btn-sm" data-book-service-id="2">Agendar</button>
             </div>
           </article>
 
-          <article class="service-card" data-service-category="banho vip">
+          <article class="service-card" data-service-id="3" data-service-category="banho vip">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho &amp; Spa</span>
@@ -169,11 +170,11 @@
             </div>
             <div class="service-footer">
               <span class="service-price">Sob consulta por porte</span>
-              <button type="button" class="btn btn-gold btn-sm" data-book-service="Banho Terapêutico & Hidratação">Agendar</button>
+              <button type="button" class="btn btn-gold btn-sm" data-book-service-id="3">Agendar</button>
             </div>
           </article>
 
-          <article class="service-card" data-service-category="tosa higiene">
+          <article class="service-card" data-service-id="4" data-service-category="tosa higiene">
             <div>
               <div class="service-top">
                 <span class="service-cat">Higiene</span>
@@ -188,11 +189,11 @@
             </div>
             <div class="service-footer">
               <span class="service-price">Inclusa ou avulsa</span>
-              <button type="button" class="btn btn-gold btn-sm" data-book-service="Tosa Higiênica & Aparagem">Agendar</button>
+              <button type="button" class="btn btn-gold btn-sm" data-book-service-id="4">Agendar</button>
             </div>
           </article>
 
-          <article class="service-card" data-service-category="banho higiene">
+          <article class="service-card" data-service-id="5" data-service-category="banho higiene">
             <div>
               <div class="service-top">
                 <span class="service-cat">Felinos</span>
@@ -207,11 +208,11 @@
             </div>
             <div class="service-footer">
               <span class="service-price">Sob consulta</span>
-              <button type="button" class="btn btn-gold btn-sm" data-book-service="Estética Exclusiva para Gatos">Agendar</button>
+              <button type="button" class="btn btn-gold btn-sm" data-book-service-id="5">Agendar</button>
             </div>
           </article>
 
-          <article class="service-card" data-service-category="higiene vip">
+          <article class="service-card" data-service-id="6" data-service-category="higiene vip">
             <div>
               <div class="service-top">
                 <span class="service-cat">Bem-Estar</span>
@@ -227,7 +228,27 @@
             </div>
             <div class="service-footer">
               <span class="service-price">Condição especial</span>
-              <button type="button" class="btn btn-gold btn-sm" data-book-service="Pacote Quinzenal / Mensal">Agendar</button>
+              <button type="button" class="btn btn-gold btn-sm" data-book-service-id="6">Agendar</button>
+            </div>
+          </article>
+
+          <article class="service-card" data-service-id="7" data-service-category="taxi">
+            <div>
+              <div class="service-top">
+                <span class="service-cat">Táxi Pet</span>
+                <span class="vip-badge">Novo</span>
+              </div>
+              <h3>Táxi Pet</h3>
+              <p>Busca e leva seu pet com conforto e segurança até a MS Estética Animal. O valor é calculado conforme a distância entre a nossa loja e o endereço informado.</p>
+              <ul class="service-list">
+                <li>Busca e entrega do pet em casa</li>
+                <li>Valor calculado pela distância real da rota</li>
+                <li>Atendimento com hora agendada</li>
+              </ul>
+            </div>
+            <div class="service-footer">
+              <span class="service-price">Calculado pela distância</span>
+              <button type="button" class="btn btn-gold btn-sm" data-book-service-id="7">Agendar</button>
             </div>
           </article>
         </div>
@@ -434,6 +455,16 @@
                 Recomendamos que a carteirinha de vacinação (múltipla e antirrábica) e o controle antipulgas/carrapatos estejam em dia para a segurança de todos os pets.
               </div>
             </div>
+
+            <div class="faq-item">
+              <button type="button" class="faq-trigger" aria-expanded="false">
+                <span>Como funciona o Táxi Pet?</span>
+                <span class="faq-icon" aria-hidden="true">+</span>
+              </button>
+              <div class="faq-panel">
+                Selecione “Táxi Pet” no formulário de pré-agendamento e informe seu endereço completo. O sistema consulta a rota no mapa, mostra a distância e o valor estimado (ida e volta), e envia o pedido junto com sua solicitação pelo WhatsApp.
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -545,13 +576,14 @@
               </div>
               <div class="form-field">
                 <label for="service-select">Serviço Desejado</label>
-                <select id="service-select" name="service">
-                  <option value="Banho Tradicional & Perfumado">Banho Tradicional &amp; Perfumado</option>
-                  <option value="Tosa na Tesoura & Padrão da Raça">Tosa na Tesoura &amp; Padrão da Raça</option>
-                  <option value="Banho Terapêutico & Hidratação">Banho Terapêutico &amp; Hidratação</option>
-                  <option value="Tosa Higiênica & Aparagem">Tosa Higiênica &amp; Aparagem</option>
-                  <option value="Estética Exclusiva para Gatos">Estética Exclusiva para Gatos</option>
-                  <option value="Pacote Quinzenal / Mensal">Pacote Quinzenal / Mensal</option>
+                <select id="service-select" name="serviceId" required>
+                  <option value="1">Banho Tradicional &amp; Perfumado</option>
+                  <option value="2">Tosa na Tesoura &amp; Padrão da Raça</option>
+                  <option value="3">Banho Terapêutico &amp; Hidratação</option>
+                  <option value="4">Tosa Higiênica &amp; Aparagem</option>
+                  <option value="5">Estética Exclusiva para Gatos</option>
+                  <option value="6">Pacote Quinzenal / Mensal</option>
+                  <option value="7" data-taxi="true">Táxi Pet</option>
                 </select>
               </div>
               <div class="form-field">
@@ -562,14 +594,23 @@
                 <label for="pet-breed">Raça (opcional)</label>
                 <input type="text" id="pet-breed" name="petBreed" placeholder="Ex.: Shih-tzu, Persa..." />
               </div>
+              <div class="form-field full booking-taxi-field" id="taxi-fields" hidden>
+                <label for="taxi-address">Endereço para o Táxi Pet (rua, número, bairro e cidade)</label>
+                <div class="taxi-address-row">
+                  <input type="text" id="taxi-address" name="address" placeholder="Ex.: Rua das Flores, 120, Centro, Alvorada/RS" autocomplete="street-address" />
+                  <button type="button" class="btn btn-outline-gold btn-sm" id="taxi-quote-btn">Calcular valor</button>
+                </div>
+                <div class="taxi-quote" id="taxi-quote" hidden aria-live="polite"></div>
+              </div>
               <div class="form-field full">
                 <label for="pet-notes">Observações (alergias, nós, comportamento)</label>
                 <textarea id="pet-notes" name="notes" rows="2" placeholder="Conte se há algo especial que devemos saber para cuidar melhor do seu pet."></textarea>
               </div>
             </div>
 
-            <div style="margin-top:18px; display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
-              <button type="submit" class="btn btn-whatsapp">Enviar Agendamento no WhatsApp</button>
+            <div class="booking-actions">
+              <button type="submit" class="btn btn-whatsapp" id="booking-submit">Enviar Agendamento no WhatsApp</button>
+              <a href="#" class="form-whatsapp-link" id="whatsapp-fallback-link" target="_blank" rel="noopener" hidden>Abrir WhatsApp</a>
               <span id="form-feedback" class="form-note" role="status" aria-live="polite"></span>
             </div>
           </form>
