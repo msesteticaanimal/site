@@ -2,8 +2,14 @@
    MS Estética Animal — Interações do Site
    ========================================================================== */
 
-// Substitua pelo número oficial com DDI + DDD (ex.: 5511999999999)
-const WHATSAPP_NUMBER = '5500900000000';
+// Número oficial com DDI + DDD, apenas dígitos (ex.: 5551998104970)
+const WHATSAPP_NUMBER = '5551998104970';
+
+// Monta a URL do WhatsApp com a mensagem codificada
+function buildWhatsAppUrl(message) {
+  const digits = WHATSAPP_NUMBER.replace(/\D/g, '');
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
 
 document.addEventListener('DOMContentLoaded', () => {
   initYear();
@@ -128,16 +134,12 @@ function initBookingActions() {
     });
   });
 
+  // Botões/links de WhatsApp apontam direto para o wa.me com mensagem pronta
+  const quickMessage = 'Olá! Gostaria de agendar um horário na MS Estética Animal.';
   quickLinks.forEach((link) => {
-    link.addEventListener('click', (event) => {
-      if (WHATSAPP_NUMBER === '5500900000000') {
-        // Caso o número oficial ainda não tenha sido configurado, rola até o formulário
-        return;
-      }
-      event.preventDefault();
-      const text = encodeURIComponent('Olá! Gostaria de agendar um horário na MS Estética Animal.');
-      window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${text}`, '_blank', 'noopener');
-    });
+    link.setAttribute('href', buildWhatsAppUrl(quickMessage));
+    link.setAttribute('target', '_blank');
+    link.setAttribute('rel', 'noopener');
   });
 
   if (form) {
@@ -161,15 +163,7 @@ function initBookingActions() {
         `• Observações: ${notes}`
       ].join('\n');
 
-      if (WHATSAPP_NUMBER === '5500900000000') {
-        if (feedback) {
-          feedback.textContent = 'Mensagem preparada! Falta configurar o número oficial em js/main.js (WHATSAPP_NUMBER).';
-        }
-        return;
-      }
-
-      const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
-      window.open(url, '_blank', 'noopener');
+      window.open(buildWhatsAppUrl(message), '_blank', 'noopener');
       if (feedback) {
         feedback.textContent = 'Abrindo WhatsApp com os dados preenchidos...';
       }
