@@ -15,7 +15,7 @@ const BOOKING_STATUSES = ['novo', 'em_andamento', 'concluido', 'cancelado'];
 
 const GEO_USER_AGENT = 'MSesteticaAnimal/1.0 (+https://msesteticaanimal.com.br)';
 
-const DEFAULT_ORIGIN_ADDRESS = 'Av. Maringá, 72 - Bairro Maringá, Alvorada/RS';
+const DEFAULT_ORIGIN_ADDRESS = 'Av. Presidente Getúlio Vargas, 2779 - Bela Vista, Alvorada/RS, Brasil';
 const DEFAULT_PRICE_NOTE =
   'Estimativa calculada pela rota de carro. O valor final será confirmado pela equipe.';
 
