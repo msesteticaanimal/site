@@ -86,8 +86,9 @@ Antes de publicar, rode `npm run check` e `npm test`.
   agenda (tutores, pets, agendamentos, Táxi Pet, WhatsApp, segurança e cookies).
 - A página está vinculada no rodapé do site e da agenda, no aviso dos formulários de agendamento
   e na tela de login do painel administrativo.
-- Os campos pendentes de confirmação da empresa estão destacados na própria página: CNPJ,
-  e-mail do encarregado/canal de privacidade e prazo específico de retenção.
+- Dados oficiais preenchidos na página: CNPJ `70.335.804/0001-27`, e-mail
+  `contato@msesteticaanimal.com.br` e prazos de retenção de 5 anos para cadastros/agendamentos
+  e registros financeiros/fiscais (dados técnicos de segurança por até 90 dias).
 
 ## Agenda online
 
