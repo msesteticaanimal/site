@@ -9,15 +9,19 @@
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="/img/icons/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/img/icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/css/palette.css?v=20261230-1" />
-  <link rel="stylesheet" href="/css/styles.css?v=20261230-3" />
-  <link rel="stylesheet" href="/css/agenda.css?v=20261230-2" />
+  <link rel="stylesheet" href="/css/palette.min.css?v=20261230-4" />
+  <link rel="stylesheet" href="/css/styles.min.css?v=20261230-4" />
+  <link rel="stylesheet" href="/css/agenda.min.css?v=20261230-4" />
 </head>
 <body class="agenda-page">
   <header class="site-header">
     <div class="container nav-inner">
       <a href="/" class="brand-link" aria-label="MS Estética Animal — voltar ao site">
-        <img src="/img/logo.jpeg" alt="Logo MS Estética Animal" class="brand-logo-thumb" />
+        <picture>
+          <source type="image/avif" srcset="/img/logo-128.avif" />
+          <source type="image/webp" srcset="/img/logo-128.webp" />
+          <img src="/img/logo-128.jpg" alt="Logo MS Estética Animal" class="brand-logo-thumb" width="46" height="46" />
+        </picture>
         <div>
           <div class="brand-title">MS ESTÉTICA ANIMAL</div>
           <div class="brand-sub">Banho • Tosa • Higiene • Bem-Estar</div>
@@ -386,7 +390,7 @@
     </div>
   </footer>
 
-  <script src="/js/pow.js?v=20261230-1"></script>
-  <script src="/js/agenda.js?v=20261230-2"></script>
+  <script src="/js/pow.min.js?v=20261230-4"></script>
+  <script src="/js/agenda.min.js?v=20261230-4"></script>
 </body>
 </html>

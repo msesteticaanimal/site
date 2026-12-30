@@ -148,6 +148,11 @@ textarea {
   gap: 12px;
 }
 
+.brand-link picture {
+  display: inline-flex;
+  flex: none;
+}
+
 .brand-logo-thumb {
   width: 46px;
   height: 46px;
@@ -304,9 +309,16 @@ textarea {
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
 }
 
+.hero-logo-card picture {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+}
+
 .hero-logo-card img {
   width: 100%;
   max-width: 360px;
+  height: auto;
   border-radius: var(--radius-md);
 }
 
@@ -742,6 +754,12 @@ textarea {
   align-items: center;
   justify-content: center;
   padding: 8px;
+}
+
+.partner-media picture {
+  display: block;
+  width: 100%;
+  max-width: 270px;
 }
 
 .partner-media img {

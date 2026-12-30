@@ -11,8 +11,8 @@
   <link rel="apple-touch-icon" sizes="180x180" href="img/icons/apple-touch-icon.png" />
   <link rel="manifest" href="site.webmanifest" />
   <meta name="theme-color" content="#060504" />
-  <link rel="stylesheet" href="css/palette.css?v=20261230-1" />
-  <link rel="stylesheet" href="css/styles.css?v=20261230-3" />
+  <link rel="stylesheet" href="css/palette.min.css?v=20261230-4" />
+  <link rel="stylesheet" href="css/styles.min.css?v=20261230-4" />
 </head>
 <body>
   <!-- =======================================================================
@@ -21,7 +21,11 @@
   <header class="site-header" id="topo">
     <div class="container nav-inner">
       <a href="#inicio" class="brand-link">
-        <img src="img/logo.jpeg" alt="Logo MS Estética Animal" class="brand-logo-thumb" />
+        <picture>
+          <source type="image/avif" srcset="img/logo-128.avif" />
+          <source type="image/webp" srcset="img/logo-128.webp" />
+          <img src="img/logo-128.jpg" alt="Logo MS Estética Animal" class="brand-logo-thumb" width="46" height="46" />
+        </picture>
         <div>
           <div class="brand-title">MS ESTÉTICA ANIMAL</div>
           <div class="brand-sub">Banho • Tosa • Higiene • Bem-Estar</div>
@@ -91,7 +95,17 @@
         </div>
 
         <div class="hero-logo-card">
-          <img src="img/logo.jpeg" alt="MS Estética Animal — Banho, Tosa, Higiene e Bem-Estar" />
+          <picture>
+            <source type="image/avif" srcset="img/logo-360.avif" />
+            <source type="image/webp" srcset="img/logo-360.webp" />
+            <img
+              src="img/logo-360.jpg"
+              alt="MS Estética Animal — Banho, Tosa, Higiene e Bem-Estar"
+              width="360"
+              height="345"
+              fetchpriority="high"
+            />
+          </picture>
         </div>
       </div>
     </section>
@@ -875,7 +889,11 @@
 
         <div class="partner-card">
           <div class="partner-media">
-            <img src="img/bixolandia-selo.png" alt="Selo Bixolândia Agropet" width="900" height="900" loading="lazy" />
+            <picture>
+              <source type="image/avif" srcset="img/bixolandia-selo-270.avif" />
+              <source type="image/webp" srcset="img/bixolandia-selo-270.webp" />
+              <img src="img/bixolandia-selo-270.png" alt="Selo Bixolândia Agropet" width="270" height="270" loading="lazy" />
+            </picture>
           </div>
 
           <div class="partner-content">
@@ -962,7 +980,7 @@
     <span>WhatsApp</span>
   </a>
 
-  <script src="js/pow.js?v=20261230-1"></script>
-  <script src="js/main.js?v=20261230-1"></script>
+  <script src="js/pow.min.js?v=20261230-4"></script>
+  <script src="js/main.min.js?v=20261230-4"></script>
 </body>
 </html>

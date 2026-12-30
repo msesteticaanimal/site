@@ -195,6 +195,45 @@ test('API e assets enviam cabeçalhos de segurança, CSP Report-Only e HSTS', as
   assert.equal(asset.status, 200);
   assert.equal(asset.headers.get('content-type'), 'text/html; charset=utf-8');
   assert.equal(asset.headers.get('cache-control'), 'public, max-age=0, must-revalidate');
+
+  const versionedAsset = await worker.fetch(
+    new Request(`${ORIGIN}/js/main.min.js?v=20261230-4`),
+    {
+      DB: db,
+      ASSETS: {
+        fetch: async () =>
+          new Response('console.log(1);', {
+            status: 200,
+            headers: { 'Content-Type': 'application/javascript' },
+          }),
+      },
+    }
+  );
+  assert.equal(versionedAsset.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+
+  const adminAsset = await worker.fetch(new Request(`${ORIGIN}/admin`), {
+    DB: db,
+    ASSETS: {
+      fetch: async () =>
+        new Response('<!doctype html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        }),
+    },
+  });
+  assert.equal(adminAsset.headers.get('cache-control'), 'no-store');
+
+  const imageAsset = await worker.fetch(new Request(`${ORIGIN}/img/logo-360.avif`), {
+    DB: db,
+    ASSETS: {
+      fetch: async () =>
+        new Response('img', {
+          status: 200,
+          headers: { 'Content-Type': 'image/avif' },
+        }),
+    },
+  });
+  assert.match(imageAsset.headers.get('cache-control') || '', /max-age=2592000/);
   assert.equal(asset.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(asset.headers.get('x-frame-options'), 'DENY');
   assert.equal(asset.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');

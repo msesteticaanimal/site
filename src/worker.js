@@ -101,11 +101,33 @@ const BASE_HEADERS = {
   'Content-Security-Policy-Report-Only': CSP_REPORT_ONLY,
 };
 
-async function withSecurityHeaders(response) {
+function assetCacheControl(url) {
+  const path = url.pathname.toLowerCase();
+  if (path === '/admin' || path === '/admin.html') return 'no-store';
+  if (path.startsWith('/css/') || path.startsWith('/js/')) {
+    return url.searchParams.has('v')
+      ? 'public, max-age=31536000, immutable'
+      : 'public, max-age=86400, stale-while-revalidate=3600';
+  }
+  if (
+    path.startsWith('/img/') ||
+    /\.(?:avif|webp|png|jpe?g|gif|svg|ico|woff2?)$/i.test(path)
+  ) {
+    return 'public, max-age=2592000, stale-while-revalidate=86400';
+  }
+  if (path === '/' || path === '/privacidade' || path.endsWith('.html')) {
+    return 'public, max-age=0, must-revalidate';
+  }
+  return null;
+}
+
+async function withSecurityHeaders(response, url) {
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(BASE_HEADERS)) {
     headers.set(name, value);
   }
+  const cacheControl = url ? assetCacheControl(url) : null;
+  if (cacheControl) headers.set('Cache-Control', cacheControl);
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -4323,9 +4345,9 @@ export default {
 
     if (env.ASSETS) {
       const response = await env.ASSETS.fetch(request);
-      return withSecurityHeaders(response);
+      return withSecurityHeaders(response, url);
     }
 
-    return withSecurityHeaders(new Response('Not found', { status: 404 }));
+    return withSecurityHeaders(new Response('Not found', { status: 404 }), url);
   },
 };

@@ -131,11 +131,22 @@ body {
   padding: 34px 30px;
 }
 
+.admin-brand picture {
+  display: inline-flex;
+  flex: none;
+}
+
+.admin-login-logo-picture {
+  display: flex;
+  justify-content: center;
+  margin: 0 auto 12px;
+}
+
 .admin-login-logo {
   display: block;
   width: 120px;
   height: auto;
-  margin: 0 auto 12px;
+  margin: 0;
   object-fit: contain;
 }
 

@@ -28,7 +28,8 @@ painel em `http://localhost:8787/admin`.
 Para criar um administrador local, gere o SQL com `node scripts/create-admin.mjs <email> <senha>`
 e aplique com `npx wrangler d1 execute msestetica-db --local --command "<sql>"`.
 
-Antes de publicar, rode `npm run check` e `npm test`.
+Antes de publicar, rode `npm run check`, `npm run build:assets` e `npm test`. O comando
+`npm run build:assets` gera os arquivos `.min.css`/`.min.js` usados pelo site em produção.
 
 ## Segurança
 
@@ -39,6 +40,18 @@ Antes de publicar, rode `npm run check` e `npm test`.
   inline enquanto a política é validada para depois ser aplicada em modo bloqueante).
 - Arquivos internos (`src`, `migrations`, `tests`, `.env`, `.git`, etc.) são excluídos dos
   assets públicos via `.assetsignore`.
+
+## Cache e CDN
+
+- O tráfego passa pelo proxy/CDN da Cloudflare e o Worker aplica os cabeçalhos de cache:
+  - HTML: `public, max-age=0, must-revalidate` (sempre revalida);
+  - CSS/JS versionados com `?v=...`: `public, max-age=31536000, immutable`;
+  - imagens e ícones: `public, max-age=2592000, stale-while-revalidate=86400`;
+  - painel `/admin`: `no-store`;
+  - API: `no-store`, exceto `GET /api/services` com `public, max-age=30`.
+- Ao alterar CSS/JS, rode `npm run build:assets` e atualize o parâmetro `?v=` no HTML para
+  invalidar o cache dos navegadores/edge.
+- Imagens são servidas em AVIF/WebP com fallback otimizado e dimensões adequadas ao layout.
 
 ## Produção
 

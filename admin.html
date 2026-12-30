@@ -9,14 +9,18 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="img/icons/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="img/icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="css/palette.css?v=20261230-1" />
-  <link rel="stylesheet" href="css/admin.css?v=20261230-6" />
+  <link rel="stylesheet" href="css/palette.min.css?v=20261230-4" />
+  <link rel="stylesheet" href="css/admin.min.css?v=20261230-4" />
 </head>
 <body class="admin-body">
   <header class="admin-topbar">
     <div class="admin-topbar-inner">
       <a class="admin-brand" href="/" title="Ir para o site">
-        <img src="img/logo.jpeg" alt="Logo MS Estética Animal" width="46" height="46" />
+        <picture>
+          <source type="image/avif" srcset="img/logo-128.avif" />
+          <source type="image/webp" srcset="img/logo-128.webp" />
+          <img src="img/logo-128.jpg" alt="Logo MS Estética Animal" width="46" height="46" />
+        </picture>
         <span class="admin-brand-text">
           <strong>MS Estética Animal</strong>
           <small>Painel Administrativo</small>
@@ -42,7 +46,11 @@
     <!-- Login -->
     <section class="admin-view" id="view-login" hidden>
       <div class="admin-card admin-login-card">
-        <img class="admin-login-logo" src="img/logo-transparent-800.png" alt="MS Estética Animal" width="140" height="140" />
+        <picture class="admin-login-logo-picture">
+          <source type="image/avif" srcset="img/logo-transparent-240.avif" />
+          <source type="image/webp" srcset="img/logo-transparent-240.webp" />
+          <img class="admin-login-logo" src="img/logo-transparent-240.png" alt="MS Estética Animal" width="120" height="115" />
+        </picture>
         <span class="admin-eyebrow">Área restrita</span>
         <h1>Painel Administrativo</h1>
         <p class="admin-muted">
@@ -564,6 +572,6 @@
 
   <div class="admin-toast" id="admin-toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/admin.js?v=20261230-7"></script>
+  <script src="js/admin.min.js?v=20261230-4"></script>
 </body>
 </html>
