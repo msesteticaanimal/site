@@ -573,7 +573,8 @@ test('Táxi Pet acima de 15 km fica a consultar e permite valor manual com repas
   assert.equal(created.status, 201, created.error);
   const booking = created.booking;
   assert.equal(booking.quote.distanceKm, 16);
-  assert.equal(booking.quote.billedDistanceKm, 32);
+  assert.equal(booking.quote.billedDistanceKm, 16);
+  assert.equal(booking.quote.roundTrip, false);
   assert.equal(booking.quote.estimatedPriceCents, null);
   assert.equal(booking.quote.requiresConsult, true);
   assert.equal(booking.quote.outsideArea, true);
@@ -952,7 +953,8 @@ test('Táxi Pet ignora complemento e tenta endereço sem bairro antes de falhar'
     assert.equal(result.status, 200, result.error);
     assert.equal(result.quote.address, address);
     assert.equal(result.quote.distanceKm, 2.5);
-    assert.equal(result.quote.billedDistanceKm, 5);
+    assert.equal(result.quote.billedDistanceKm, 2.5);
+    assert.equal(result.quote.roundTrip, false);
     assert.equal(result.quote.estimatedPriceCents, 1500);
     assert.equal(result.quote.tierMaxKm, 5);
     assert.equal(result.quote.requiresConsult, false);

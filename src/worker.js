@@ -1661,8 +1661,8 @@ async function computeTaxiQuote(env, address) {
 
   const oneWayKm = round2(route.distanceM / 1000);
   // O valor da tabela já cobre a ida e volta; a faixa é definida pela distância
-  // da rota de ida entre a loja e o endereço do cliente.
-  const billedKm = round2(oneWayKm * 2);
+  // real da rota de ida entre a loja e o endereço do cliente, sem multiplicar
+  // a distância por 2.
   const maxDistanceKm = settings.tiers[settings.tiers.length - 1].maxKm;
   const matchedTier = settings.tiers.find((tier) => oneWayKm <= tier.maxKm) || null;
   const estimatedPriceCents = matchedTier ? matchedTier.priceCents : null;
@@ -1678,10 +1678,10 @@ async function computeTaxiQuote(env, address) {
       lat: originLat,
       lng: originLng,
     },
-    distanceKm: round2(oneWayKm),
-    billedDistanceKm: billedKm,
+    distanceKm: oneWayKm,
+    billedDistanceKm: oneWayKm,
     durationMin: Math.round(route.durationS / 60),
-    roundTrip: true,
+    roundTrip: false,
     tiers: settings.tiers,
     tierMaxKm: matchedTier ? matchedTier.maxKm : null,
     computedPriceCents: estimatedPriceCents,

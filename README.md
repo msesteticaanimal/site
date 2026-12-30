@@ -100,7 +100,8 @@ Antes de publicar, rode `npm run check` e `npm test`.
 ## Táxi Pet
 
 O cálculo consulta o OpenStreetMap (Nominatim) para geocodificar o endereço e o OSRM para a rota
-de carro, com cache no D1. O valor é fixo de ida e volta conforme a distância da rota de ida:
+de carro, com cache no D1. A distância da rota não é multiplicada por 2; ela é usada apenas para
+definir a faixa. O valor é fixo de ida e volta conforme a distância da rota de ida:
 até 5 km R$ 15,00; acima de 5 até 10 km R$ 20,00; acima de 10 até 15 km R$ 30,00; acima de
 15 km fica “A consultar”. O endereço de origem e as faixas (distância máxima e valor em centavos)
 são configuráveis no painel administrativo. O valor do Táxi Pet é repassado 100% ao motorista

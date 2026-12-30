@@ -654,8 +654,8 @@ test('Táxi Pet aplica faixas fixas de ida e volta e acima de 15 km fica a consu
     assert.equal(quote.estimatedPriceCents, item.price, item.address);
     assert.equal(quote.tierMaxKm, item.tier, item.address);
     assert.equal(quote.maxDistanceKm, 15);
-    assert.equal(quote.roundTrip, true);
-    assert.equal(quote.billedDistanceKm, quote.distanceKm * 2);
+    assert.equal(quote.roundTrip, false);
+    assert.equal(quote.billedDistanceKm, quote.distanceKm);
     if (item.price === null) {
       assert.equal(quote.requiresConsult, true);
       assert.equal(quote.outsideArea, true);
