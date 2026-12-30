@@ -12,7 +12,7 @@
   <link rel="manifest" href="site.webmanifest" />
   <meta name="theme-color" content="#060504" />
   <link rel="stylesheet" href="css/palette.css?v=20261230-1" />
-  <link rel="stylesheet" href="css/styles.css?v=20261230-2" />
+  <link rel="stylesheet" href="css/styles.css?v=20261230-3" />
 </head>
 <body>
   <!-- =======================================================================
@@ -852,7 +852,7 @@
                 <span class="faq-icon" aria-hidden="true">+</span>
               </button>
               <div class="faq-panel">
-                Selecione “Táxi Pet” na agenda online ou no formulário e informe seu endereço completo. O sistema consulta a rota no mapa e aplica o valor fixo de ida e volta por faixa de distância: até 5 km R$ 15,00, até 10 km R$ 20,00 e até 15 km R$ 30,00. Acima de 15 km, a equipe consulta o valor.
+                Selecione “Táxi Pet” na agenda online e informe seu endereço completo. O sistema consulta a rota no mapa e aplica o valor fixo de ida e volta por faixa de distância: até 5 km R$ 15,00, até 10 km R$ 20,00 e até 15 km R$ 30,00. Acima de 15 km, a equipe consulta o valor.
               </div>
             </div>
           </div>
@@ -909,7 +909,7 @@
           <span class="section-eyebrow">Agende Agora</span>
           <h2 class="section-title" style="color: var(--color-gold-champagne);">Reserve o Horário do seu Pet</h2>
           <p class="section-desc">
-            Escolha data e horário na nossa agenda online ou envie uma solicitação rápida pelo formulário.
+            Escolha data e horário na nossa agenda online ou fale com a equipe pelo WhatsApp.
           </p>
         </div>
 
@@ -921,121 +921,28 @@
           <a href="/agenda" class="btn btn-gold">Abrir Agenda Online</a>
         </div>
 
-        <div class="contact-grid">
-          <div class="contact-info-card">
-            <h3 style="margin:0 0 8px; font-family:var(--font-display); color:var(--color-gold-champagne);">Informações de Atendimento</h3>
-            <p style="margin:0; font-size:0.9rem; color:var(--color-sand-muted);">
-              <!--Atualize abaixo com o endereço, horários e WhatsApp oficial da MS Estética Animal.-->
-            </p>
+        <div class="contact-info-card contact-info-card-single">
+          <h3 style="margin:0 0 8px; font-family:var(--font-display); color:var(--color-gold-champagne);">Informações de Atendimento</h3>
 
-            <div class="info-list">
-              <div class="info-item">
-                <strong>Horário de Funcionamento</strong>
-                <span>Segunda a Sábado: 09h00 às 19h00</span>
-              </div>
-              <div class="info-item">
-                <strong>Endereço</strong>
-                <span>Av. Pres. Getúlio Vargas, 2779 — Bela Vista • Alvorada/RS<br />(Entrada ao lado pela Av. Maringá)</span>
-              </div>
-              <div class="info-item">
-                <strong>WhatsApp &amp; Agendamentos</strong>
-                <span>+55 (51) 99810-4970</span>
-              </div>
-              <div class="info-item">
-                <strong>Instagram</strong>
-                <span>@ms_estetica_animal</span>
-              </div>
+          <div class="info-list">
+            <div class="info-item">
+              <strong>Horário de Funcionamento</strong>
+              <span>Segunda a Sábado: 09h00 às 19h00</span>
             </div>
+            <div class="info-item">
+              <strong>Endereço</strong>
+              <span>Av. Pres. Getúlio Vargas, 2779 — Bela Vista • Alvorada/RS<br />(Entrada ao lado pela Av. Maringá)</span>
+            </div>
+          </div>
 
+          <div class="contact-actions">
+            <a href="https://www.instagram.com/ms_estetica_animal/" class="btn btn-outline-gold" target="_blank" rel="noopener">
+              Instagram @ms_estetica_animal
+            </a>
             <a href="#agendamento" class="btn btn-whatsapp" data-whatsapp-quick>
               Conversar Agora no WhatsApp
             </a>
           </div>
-
-          <form class="booking-form-card" id="booking-form">
-            <h3 style="margin:0 0 16px; font-family:var(--font-display); color:var(--color-gold-champagne);">Solicitação Rápida pelo WhatsApp</h3>
-            <div class="form-grid">
-              <div class="form-field">
-                <label for="tutor-name">Seu Nome</label>
-                <input type="text" id="tutor-name" name="tutorName" placeholder="Ex.: Maria Silva" required />
-              </div>
-              <div class="form-field">
-                <label for="pet-name">Nome do Pet</label>
-                <input type="text" id="pet-name" name="petName" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="Ex.: Thor" required />
-              </div>
-              <div class="form-field">
-                <label for="pet-type">Espécie e Porte</label>
-                <select id="pet-type" name="petType">
-                  <option value="Cão - Porte Pequeno">Cão — Porte Pequeno</option>
-                  <option value="Cão - Porte Médio">Cão — Porte Médio</option>
-                  <option value="Cão - Porte Grande">Cão — Porte Grande</option>
-                  <option value="Gato">Gato</option>
-                </select>
-              </div>
-              <div class="form-field">
-                <label for="service-select">Serviço Desejado</label>
-                <select id="service-select" name="serviceId" required>
-                  <option value="8" data-species="cao">Banho — Pequeno (pelo curto/ralo)</option>
-                  <option value="9" data-species="cao">Banho — Pequeno (pelo longo)</option>
-                  <option value="10" data-species="cao">Banho — Médio (pelo curto/ralo)</option>
-                  <option value="11" data-species="cao">Banho — Médio (pelo longo)</option>
-                  <option value="12" data-species="cao">Banho — Grande (pelo curto/ralo)</option>
-                  <option value="13" data-species="cao">Banho — Grande (pelo longo)</option>
-                  <option value="14" data-species="cao">Banho — Golden Retriever</option>
-                  <option value="15" data-species="cao">Banho — Husky Siberiano</option>
-                  <option value="16" data-species="cao">Banho — Border Collie</option>
-                  <option value="17" data-species="cao">Banho — Outras raças</option>
-                  <option value="18" data-species="cao">Banho + Tosa Verão — Pequeno</option>
-                  <option value="19" data-species="cao">Banho + Tosa Verão — Médio</option>
-                  <option value="20" data-species="cao">Banho + Tosa Meia Estação — Pequeno</option>
-                  <option value="21" data-species="cao">Banho + Tosa Meia Estação — Médio</option>
-                  <option value="22" data-species="cao">Banho + Tosa Tesoura</option>
-                  <option value="23" data-species="cao">Tosa Higiênica</option>
-                  <option value="24" data-species="cao">Hidratação — P/M</option>
-                  <option value="25" data-species="cao">Hidratação — G</option>
-                  <option value="26" data-species="cao">Remoção de Nó</option>
-                  <option value="27" data-species="cao">Carding — P/M</option>
-                  <option value="28" data-species="cao">Carding — G</option>
-                  <option value="29" data-species="cao">Corte de Unha</option>
-                  <option value="30" data-species="cao">Taxa Antiparasitários</option>
-                  <option value="31" data-species="gato">Banho — Gato</option>
-                  <option value="32" data-species="gato">Banho e Tosa Verão — Gato</option>
-                  <option value="33" data-species="gato">Banho e Tosa Meia Estação — Gato</option>
-                  <option value="7" data-species="ambos" data-taxi="true">Táxi Pet</option>
-                </select>
-              </div>
-              <div class="form-field">
-                <label for="preferred-period">Dia / Turno Preferido</label>
-                <input type="text" id="preferred-period" name="preferredPeriod" placeholder="Ex.: Sábado pela manhã" />
-              </div>
-              <div class="form-field">
-                <label for="pet-breed">Raça (opcional)</label>
-                <input type="text" id="pet-breed" name="petBreed" placeholder="Ex.: Shih-tzu, Persa..." />
-              </div>
-              <div class="form-field full booking-taxi-field" id="taxi-fields" hidden>
-                <label for="taxi-address">Endereço para o Táxi Pet (rua, número, bairro e cidade)</label>
-                <div class="taxi-address-row">
-                  <input type="text" id="taxi-address" name="address" placeholder="Ex.: Rua das Flores, 120, Centro, Alvorada/RS" autocomplete="street-address" />
-                  <button type="button" class="btn btn-outline-gold btn-sm" id="taxi-quote-btn">Calcular valor</button>
-                </div>
-                <div class="taxi-quote" id="taxi-quote" hidden aria-live="polite"></div>
-              </div>
-              <div class="form-field full">
-                <label for="pet-notes">Observações (alergias, nós, comportamento)</label>
-                <textarea id="pet-notes" name="notes" rows="2" placeholder="Conte se há algo especial que devemos saber para cuidar melhor do seu pet."></textarea>
-              </div>
-            </div>
-
-            <div class="booking-actions">
-              <button type="submit" class="btn btn-whatsapp" id="booking-submit">Enviar Agendamento no WhatsApp</button>
-              <a href="#" class="form-whatsapp-link" id="whatsapp-fallback-link" target="_blank" rel="noopener" hidden>Abrir WhatsApp</a>
-              <span id="form-feedback" class="form-note" role="status" aria-live="polite"></span>
-            </div>
-            <p class="privacy-note">
-              Ao enviar, você declara ciência de que seus dados serão tratados conforme a
-              <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>.
-            </p>
-          </form>
         </div>
       </div>
     </section>

@@ -835,6 +835,17 @@ textarea {
   padding: 28px;
 }
 
+.contact-info-card-single {
+  width: min(100%, 760px);
+  margin: 0 auto;
+}
+
+.contact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .info-list {
   display: flex;
   flex-direction: column;
