@@ -222,10 +222,9 @@ function createServiceCard(service) {
 
   const footer = makeElement('div', 'service-footer');
   footer.appendChild(makeElement('span', 'service-price', service.priceLabel || 'Sob consulta'));
-  const button = makeElement('button', 'btn btn-gold btn-sm', 'Agendar');
-  button.type = 'button';
-  button.dataset.bookServiceId = String(service.id);
-  footer.appendChild(button);
+  const link = makeElement('a', 'btn btn-gold btn-sm', 'Agendar');
+  link.href = `/agenda?servico=${encodeURIComponent(service.id)}`;
+  footer.appendChild(link);
 
   article.appendChild(body);
   article.appendChild(footer);
@@ -435,9 +434,7 @@ async function requestTaxiQuoteFromApi(address) {
 }
 
 function initBookingFlow() {
-  const grid = document.getElementById('services-grid');
   const serviceSelect = document.getElementById('service-select');
-  const bookingSection = document.getElementById('agendamento');
   const form = document.getElementById('booking-form');
   const quickLinks = document.querySelectorAll('[data-whatsapp-quick]');
   const taxiAddress = document.getElementById('taxi-address');
@@ -446,28 +443,6 @@ function initBookingFlow() {
 
   // Garante funcionamento imediato com o catálogo local enquanto a API responde
   buildStateFromStaticMarkup();
-
-  if (grid) {
-    grid.addEventListener('click', (event) => {
-      const target = event.target instanceof Element ? event.target.closest('[data-book-service-id]') : null;
-      if (!target) return;
-
-      const id = target.getAttribute('data-book-service-id');
-      if (serviceSelect && id) {
-        serviceSelect.value = id;
-        syncTaxiFields();
-      }
-      if (fallbackLink) fallbackLink.hidden = true;
-      showFeedback('');
-      if (bookingSection) {
-        bookingSection.scrollIntoView({ behavior: 'smooth' });
-      }
-      const tutorInput = document.getElementById('tutor-name');
-      if (tutorInput) {
-        setTimeout(() => tutorInput.focus(), 350);
-      }
-    });
-  }
 
   if (serviceSelect) {
     serviceSelect.addEventListener('change', () => {
@@ -575,10 +550,17 @@ function initBookingFlow() {
     }
 
     if (fallbackLink) fallbackLink.hidden = true;
-    showFeedback(service.isTaxi ? 'Calculando a rota e registrando sua solicitação...' : 'Registrando sua solicitação...');
+    showFeedback('Verificando segurança...');
     setSubmitting(true);
 
     try {
+      if (!window.MSSecurity) {
+        throw new Error('Não foi possível validar a segurança do envio. Recarregue a página.');
+      }
+      const proof = await window.MSSecurity.getProof();
+      payload.challengeId = proof.challengeId;
+      payload.challengeAnswer = proof.challengeAnswer;
+      showFeedback(service.isTaxi ? 'Calculando a rota e registrando sua solicitação...' : 'Registrando sua solicitação...');
       const data = await postJson('/api/bookings', payload);
 
       if (data.booking && data.booking.quote) {

@@ -10,9 +10,21 @@ const state = {
   collaborators: [],
   taxiSettings: null,
   bookings: [],
+  schedule: null,
   assignment: null,
   finance: null,
 };
+
+const WEEKDAY_NAMES = [
+  'Domingo',
+  'Segunda-feira',
+  'Terça-feira',
+  'Quarta-feira',
+  'Quinta-feira',
+  'Sexta-feira',
+  'Sábado',
+];
+const WEEKDAY_DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 const BOOKING_STATUS_LABELS = {
   novo: 'Novo',
@@ -327,6 +339,7 @@ async function handleLogout() {
   state.services = [];
   state.collaborators = [];
   state.bookings = [];
+  state.schedule = null;
   state.taxiSettings = null;
   state.assignment = null;
   state.finance = null;
@@ -351,6 +364,7 @@ function switchTab(tabName) {
     services: document.getElementById('panel-services'),
     collaborators: document.getElementById('panel-collaborators'),
     bookings: document.getElementById('panel-bookings'),
+    schedule: document.getElementById('panel-schedule'),
     finance: document.getElementById('panel-finance'),
     taxi: document.getElementById('panel-taxi'),
   };
@@ -362,6 +376,7 @@ function switchTab(tabName) {
   if (tabName === 'services') loadServices();
   if (tabName === 'collaborators') loadCollaborators();
   if (tabName === 'bookings') loadBookings();
+  if (tabName === 'schedule') loadSchedule();
   if (tabName === 'finance') loadFinance();
   if (tabName === 'taxi') loadTaxiSettings();
 }
@@ -954,6 +969,261 @@ async function handleTaxiSettingsSubmit(event) {
 }
 
 /* --------------------------------------------------------------------------
+   Agenda online
+   -------------------------------------------------------------------------- */
+
+function makeScheduleTimeField(weekday, name, labelText, value, disabled) {
+  const field = makeEl('div', 'admin-field');
+  const id = `schedule-${weekday}-${name}`;
+  const label = makeEl('label', '', labelText);
+  label.htmlFor = id;
+  const input = document.createElement('input');
+  input.type = 'time';
+  input.id = id;
+  input.className = `schedule-${name}`;
+  input.value = value || '';
+  input.required = true;
+  input.disabled = disabled;
+  field.appendChild(label);
+  field.appendChild(input);
+  return field;
+}
+
+function buildScheduleHourRow(hour) {
+  const weekday = Number(hour.weekday);
+  const row = makeEl('div', 'schedule-hour-row');
+  row.dataset.weekday = String(weekday);
+  const closed = !hour.isOpen;
+  if (closed) row.classList.add('is-closed');
+
+  const openLabel = makeEl('label', 'schedule-hour-open');
+  const openInput = document.createElement('input');
+  openInput.type = 'checkbox';
+  openInput.className = 'schedule-open';
+  openInput.checked = Boolean(hour.isOpen);
+  const openText = makeEl('span', '', WEEKDAY_NAMES[weekday] || `Dia ${weekday}`);
+  openLabel.appendChild(openInput);
+  openLabel.appendChild(openText);
+  row.appendChild(openLabel);
+
+  row.appendChild(
+    makeScheduleTimeField(weekday, 'open-time', 'Abre', hour.openTime || '09:00', closed)
+  );
+  row.appendChild(
+    makeScheduleTimeField(weekday, 'close-time', 'Fecha', hour.closeTime || '19:00', closed)
+  );
+  row.appendChild(
+    makeScheduleTimeField(weekday, 'break-start', 'Pausa início', hour.breakStart || '', closed)
+  );
+  row.appendChild(
+    makeScheduleTimeField(weekday, 'break-end', 'Pausa fim', hour.breakEnd || '', closed)
+  );
+
+  const capacityField = makeEl('div', 'admin-field');
+  const capacityLabel = makeEl('label', '', 'Vagas/horário');
+  const capacityId = `schedule-${weekday}-capacity`;
+  capacityLabel.htmlFor = capacityId;
+  const capacityInput = document.createElement('input');
+  capacityInput.type = 'number';
+  capacityInput.id = capacityId;
+  capacityInput.className = 'schedule-capacity';
+  capacityInput.min = '1';
+  capacityInput.max = '50';
+  capacityInput.step = '1';
+  capacityInput.required = true;
+  capacityInput.value = String(hour.capacity || 1);
+  capacityField.appendChild(capacityLabel);
+  capacityField.appendChild(capacityInput);
+  row.appendChild(capacityField);
+
+  openInput.addEventListener('change', () => {
+    const isClosed = !openInput.checked;
+    row.classList.toggle('is-closed', isClosed);
+    row
+      .querySelectorAll('input[type="time"]')
+      .forEach((input) => {
+        input.disabled = isClosed;
+      });
+  });
+
+  return row;
+}
+
+function renderScheduleHours(hours) {
+  ui.scheduleHoursList.replaceChildren();
+  const byWeekday = new Map((hours || []).map((hour) => [Number(hour.weekday), hour]));
+  for (const weekday of WEEKDAY_DISPLAY_ORDER) {
+    const hour = byWeekday.get(weekday) || {
+      weekday,
+      isOpen: weekday !== 0,
+      openTime: '09:00',
+      closeTime: '19:00',
+      breakStart: '12:00',
+      breakEnd: '13:00',
+      capacity: 2,
+    };
+    ui.scheduleHoursList.appendChild(buildScheduleHourRow(hour));
+  }
+}
+
+function renderBlockedDates(blockedDates) {
+  ui.blockedList.replaceChildren();
+  if (!Array.isArray(blockedDates) || !blockedDates.length) {
+    ui.blockedList.appendChild(makeEl('p', 'admin-empty', 'Nenhuma data bloqueada.'));
+    return;
+  }
+  blockedDates.forEach((item) => {
+    const row = makeEl('div', 'blocked-item');
+    const text = makeEl('span');
+    text.appendChild(makeEl('strong', '', formatDateBR(item.date)));
+    text.appendChild(
+      document.createTextNode(item.reason ? ` — ${item.reason}` : ' — sem motivo informado')
+    );
+    const removeButton = makeEl('button', 'btn-admin btn-admin-danger btn-admin-sm', 'Desbloquear');
+    removeButton.type = 'button';
+    removeButton.addEventListener('click', () =>
+      handleUnblockDate(item.date, item.reason, removeButton)
+    );
+    row.appendChild(text);
+    row.appendChild(removeButton);
+    ui.blockedList.appendChild(row);
+  });
+}
+
+function fillScheduleForm(data) {
+  ui.scheduleSlotMinutes.value = String(data.settings.slotMinutes);
+  ui.scheduleMinLead.value = String(data.settings.minLeadMinutes);
+  ui.scheduleMaxAdvance.value = String(data.settings.maxAdvanceDays);
+  renderScheduleHours(data.hours);
+  renderBlockedDates(data.blockedDates);
+}
+
+async function loadSchedule() {
+  showAlert(ui.scheduleAlert, '');
+  showAlert(ui.scheduleFormError, '');
+  showAlert(ui.blockedError, '');
+  ui.scheduleHoursList.replaceChildren(makeEl('p', 'admin-empty', 'Carregando agenda...'));
+  try {
+    const data = await api('/api/admin/schedule');
+    state.schedule = data;
+    fillScheduleForm(data);
+  } catch (error) {
+    ui.scheduleHoursList.replaceChildren();
+    handleAuthError(error, ui.scheduleAlert);
+  }
+}
+
+function collectSchedulePayload() {
+  const slotMinutes = Number(ui.scheduleSlotMinutes.value);
+  const minLeadMinutes = Number(ui.scheduleMinLead.value);
+  const maxAdvanceDays = Number(ui.scheduleMaxAdvance.value);
+  if (!Number.isInteger(slotMinutes) || slotMinutes < 15 || slotMinutes > 240) {
+    throw new Error('A duração de cada horário deve ser um número inteiro entre 15 e 240 minutos.');
+  }
+  if (!Number.isInteger(minLeadMinutes) || minLeadMinutes < 0 || minLeadMinutes > 10080) {
+    throw new Error('A antecedência mínima deve ser um número inteiro entre 0 e 10080 minutos.');
+  }
+  if (!Number.isInteger(maxAdvanceDays) || maxAdvanceDays < 1 || maxAdvanceDays > 365) {
+    throw new Error('A antecedência máxima deve ser um número inteiro entre 1 e 365 dias.');
+  }
+
+  const rows = [...ui.scheduleHoursList.querySelectorAll('.schedule-hour-row')];
+  if (rows.length !== 7) throw new Error('Não foi possível ler os horários da semana.');
+  const hours = rows.map((row) => {
+    const weekday = Number(row.dataset.weekday);
+    const isOpen = row.querySelector('.schedule-open').checked;
+    const openTime = row.querySelector('.schedule-open-time').value;
+    const closeTime = row.querySelector('.schedule-close-time').value;
+    const breakStart = row.querySelector('.schedule-break-start').value;
+    const breakEnd = row.querySelector('.schedule-break-end').value;
+    const capacity = Number(row.querySelector('.schedule-capacity').value);
+    if (!openTime || !closeTime) {
+      throw new Error(`Informe abertura e fechamento para ${WEEKDAY_NAMES[weekday]}.`);
+    }
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 50) {
+      throw new Error(`A capacidade de ${WEEKDAY_NAMES[weekday]} deve ser um inteiro entre 1 e 50.`);
+    }
+    return { weekday, isOpen, openTime, closeTime, breakStart, breakEnd, capacity };
+  });
+
+  return { slotMinutes, minLeadMinutes, maxAdvanceDays, hours };
+}
+
+async function handleScheduleSubmit(event) {
+  event.preventDefault();
+  showAlert(ui.scheduleFormError, '');
+
+  let payload;
+  try {
+    payload = collectSchedulePayload();
+  } catch (error) {
+    showAlert(ui.scheduleFormError, error.message);
+    return;
+  }
+
+  setBusy(ui.scheduleSaveBtn, true, 'Salvando...');
+  try {
+    const data = await api('/api/admin/schedule', { method: 'PUT', body: payload });
+    state.schedule = data;
+    fillScheduleForm(data);
+    showToast('Agenda atualizada com sucesso.');
+  } catch (error) {
+    handleAuthError(error, ui.scheduleFormError);
+  } finally {
+    setBusy(ui.scheduleSaveBtn, false);
+  }
+}
+
+async function handleBlockedSubmit(event) {
+  event.preventDefault();
+  showAlert(ui.blockedError, '');
+  const date = ui.blockedDate.value;
+  const reason = ui.blockedReason.value.trim();
+  if (!date) {
+    showAlert(ui.blockedError, 'Escolha a data que deseja bloquear.');
+    return;
+  }
+  setBusy(ui.blockedSubmit, true, 'Bloqueando...');
+  try {
+    const data = await api('/api/admin/schedule/blocked', {
+      method: 'POST',
+      body: { date, reason },
+    });
+    if (state.schedule) state.schedule.blockedDates = data.blockedDates;
+    renderBlockedDates(data.blockedDates);
+    ui.blockedReason.value = '';
+    showToast('Data bloqueada.');
+  } catch (error) {
+    handleAuthError(error, ui.blockedError);
+  } finally {
+    setBusy(ui.blockedSubmit, false);
+  }
+}
+
+async function handleUnblockDate(date, reason, button) {
+  if (
+    !window.confirm(
+      `Desbloquear ${formatDateBR(date)}${reason ? ` (${reason})` : ''} para novos agendamentos?`
+    )
+  ) {
+    return;
+  }
+  showAlert(ui.blockedError, '');
+  setBusy(button, true, 'Removendo...');
+  try {
+    const data = await api(`/api/admin/schedule/blocked/${encodeURIComponent(date)}`, {
+      method: 'DELETE',
+    });
+    if (state.schedule) state.schedule.blockedDates = data.blockedDates;
+    renderBlockedDates(data.blockedDates);
+    showToast('Data desbloqueada.');
+  } catch (error) {
+    handleAuthError(error, ui.blockedError);
+    setBusy(button, false);
+  }
+}
+
+/* --------------------------------------------------------------------------
    Solicitações
    -------------------------------------------------------------------------- */
 
@@ -990,6 +1260,12 @@ function addBookingInfo(grid, label, value) {
   grid.appendChild(wrapper);
 }
 
+function formatDateBR(dateText) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText || '')) return dateText || '';
+  const [year, month, day] = dateText.split('-');
+  return `${day}/${month}/${year}`;
+}
+
 function createBookingItem(booking) {
   const item = makeEl('article', 'admin-item');
   const main = makeEl('div', 'admin-item-main');
@@ -1012,13 +1288,30 @@ function createBookingItem(booking) {
 
   const grid = makeEl('div', 'booking-grid');
   addBookingInfo(grid, 'Tutor(a)', booking.tutorName);
+  addBookingInfo(grid, 'Telefone', booking.phone || '—');
   addBookingInfo(
     grid,
     'Pet',
     `${booking.petName} (${booking.petType}${booking.petBreed ? ` • ${booking.petBreed}` : ''})`
   );
-  addBookingInfo(grid, 'Serviço', booking.serviceName);
-  addBookingInfo(grid, 'Dia/Turno preferido', booking.preferredPeriod || 'A combinar');
+  const serviceNames = Array.isArray(booking.services)
+    ? booking.services.map((service) => service.name).filter(Boolean)
+    : [];
+  addBookingInfo(
+    grid,
+    'Serviço(s)',
+    serviceNames.length ? serviceNames.join(' + ') : booking.serviceName
+  );
+  if (booking.bookingDate && booking.bookingTime) {
+    addBookingInfo(
+      grid,
+      'Data/horário',
+      `${formatDateBR(booking.bookingDate)} às ${booking.bookingTime}`
+    );
+  } else {
+    addBookingInfo(grid, 'Dia/Turno preferido', booking.preferredPeriod || 'A combinar');
+  }
+  addBookingInfo(grid, 'Origem', booking.source === 'agenda' ? 'Agenda online' : 'Formulário do site');
   main.appendChild(grid);
 
   if (booking.notes) {
@@ -1563,6 +1856,21 @@ function cacheUiElements() {
   ui.bookingsList = document.getElementById('bookings-list');
   ui.refreshBookingsBtn = document.getElementById('refresh-bookings-btn');
 
+  ui.scheduleAlert = document.getElementById('schedule-alert');
+  ui.scheduleForm = document.getElementById('schedule-form');
+  ui.scheduleSlotMinutes = document.getElementById('schedule-slot-minutes');
+  ui.scheduleMinLead = document.getElementById('schedule-min-lead');
+  ui.scheduleMaxAdvance = document.getElementById('schedule-max-advance');
+  ui.scheduleHoursList = document.getElementById('schedule-hours-list');
+  ui.scheduleFormError = document.getElementById('schedule-form-error');
+  ui.scheduleSaveBtn = document.getElementById('schedule-save-btn');
+  ui.blockedForm = document.getElementById('schedule-blocked-form');
+  ui.blockedDate = document.getElementById('blocked-date');
+  ui.blockedReason = document.getElementById('blocked-reason');
+  ui.blockedSubmit = document.getElementById('blocked-submit');
+  ui.blockedError = document.getElementById('blocked-error');
+  ui.blockedList = document.getElementById('blocked-list');
+
   ui.assignmentModal = document.getElementById('booking-assignment-modal');
   ui.assignmentTitle = document.getElementById('booking-assignment-title');
   ui.assignmentForm = document.getElementById('booking-assignment-form');
@@ -1644,6 +1952,8 @@ function bindEvents() {
 
   ui.taxiSettingsForm.addEventListener('submit', handleTaxiSettingsSubmit);
   ui.refreshBookingsBtn.addEventListener('click', loadBookings);
+  ui.scheduleForm.addEventListener('submit', handleScheduleSubmit);
+  ui.blockedForm.addEventListener('submit', handleBlockedSubmit);
 
   ui.assignmentForm.addEventListener('submit', handleAssignmentSubmit);
   ui.bookingPrice.addEventListener('input', updateAssignmentPreview);

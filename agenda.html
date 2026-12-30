@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#060504" />
+  <meta name="description" content="Agenda online da MS Estética Animal: escolha data, horário e serviços de banho e tosa para o seu cão ou gato. Táxi Pet opcional." />
+  <title>Agendar Horário — MS Estética Animal</title>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/img/icons/favicon-32x32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/img/icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/css/palette.css" />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/agenda.css" />
+</head>
+<body class="agenda-page">
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="/" class="brand-link" aria-label="MS Estética Animal — voltar ao site">
+        <img src="/img/logo.jpeg" alt="Logo MS Estética Animal" class="brand-logo-thumb" />
+        <div>
+          <div class="brand-title">MS ESTÉTICA ANIMAL</div>
+          <div class="brand-sub">Banho • Tosa • Higiene • Bem-Estar</div>
+        </div>
+      </a>
+
+      <div class="nav-actions agenda-nav-actions">
+        <a href="/" class="btn btn-outline-gold btn-sm">Voltar ao site</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="agenda-hero">
+      <div class="container">
+        <span class="section-eyebrow">Agenda Online</span>
+        <h1>Reserve o horário do seu pet</h1>
+        <p>
+          Escolha os serviços, a data e o horário disponíveis. Seu telefone identifica seu cadastro
+          e preenche automaticamente os dados do tutor e do pet nas próximas marcações.
+        </p>
+        <div class="agenda-hero-points">
+          <span>Hora marcada</span>
+          <span>Cães e gatos</span>
+          <span>Táxi Pet opcional</span>
+          <span>Confirmação pelo WhatsApp</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="agenda-section" id="agenda-section">
+      <div class="container agenda-layout">
+        <form class="agenda-card" id="agenda-form" novalidate>
+          <div class="hp-field" aria-hidden="true">
+            <label for="website">Não preencha este campo</label>
+            <input type="text" id="website" name="website" tabindex="-1" autocomplete="off" />
+          </div>
+
+          <!-- 1. Tutor -->
+          <div class="agenda-step">
+            <h2 class="agenda-step-title"><span class="agenda-step-number">1</span> Seus dados</h2>
+
+            <div class="agenda-grid">
+              <div class="agenda-field">
+                <label for="phone">Telefone / WhatsApp *</label>
+                <input
+                  type="tel"
+                  id="phone"
+                  name="phone"
+                  inputmode="tel"
+                  autocomplete="tel"
+                  placeholder="(51) 99999-9999"
+                  maxlength="20"
+                  required
+                />
+                <p class="agenda-hint" id="phone-status" aria-live="polite">
+                  Informe com DDD. Usamos o telefone para localizar seu cadastro.
+                </p>
+              </div>
+
+              <div class="agenda-field">
+                <label for="tutor-name">Nome completo *</label>
+                <input
+                  type="text"
+                  id="tutor-name"
+                  name="tutorName"
+                  autocomplete="name"
+                  placeholder="Ex.: Maria Silva"
+                  maxlength="120"
+                  required
+                />
+              </div>
+
+              <div class="agenda-field full taxi-field" id="taxi-field" hidden>
+                <label for="address">Endereço para o Táxi Pet *</label>
+                <div class="agenda-taxi-row">
+                  <input
+                    type="text"
+                    id="address"
+                    name="address"
+                    autocomplete="street-address"
+                    placeholder="Ex.: Rua das Flores, 120, Centro, Alvorada/RS"
+                    maxlength="250"
+                  />
+                  <button type="button" class="btn btn-outline-gold btn-sm" id="taxi-quote-btn">
+                    Calcular valor
+                  </button>
+                </div>
+                <p class="agenda-hint">
+                  Informe rua, número, bairro e cidade. O valor estimado do Táxi Pet é calculado pela distância.
+                </p>
+                <div class="taxi-quote" id="taxi-quote" hidden aria-live="polite"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Pet -->
+          <div class="agenda-step">
+            <h2 class="agenda-step-title"><span class="agenda-step-number">2</span> Sobre o pet</h2>
+
+            <div class="pet-quick" id="pet-quick" hidden>
+              <span class="agenda-hint">Pets já cadastrados neste telefone — toque para preencher:</span>
+              <div class="pet-chips" id="pet-chips"></div>
+            </div>
+
+            <div class="agenda-grid">
+              <div class="agenda-field">
+                <label for="pet-name">Nome do pet *</label>
+                <input
+                  type="text"
+                  id="pet-name"
+                  name="petName"
+                  autocomplete="off"
+                  placeholder="Ex.: Thor"
+                  maxlength="80"
+                  required
+                />
+              </div>
+
+              <div class="agenda-field">
+                <label for="pet-breed">Raça</label>
+                <input
+                  type="text"
+                  id="pet-breed"
+                  name="petBreed"
+                  autocomplete="off"
+                  placeholder="Ex.: Shih-tzu, SRD, Persa"
+                  maxlength="80"
+                />
+              </div>
+
+              <fieldset class="agenda-field">
+                <legend>Espécie *</legend>
+                <div class="segmented" role="radiogroup" aria-label="Espécie do pet">
+                  <label>
+                    <input type="radio" name="species" value="cao" />
+                    <span>Cão</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="species" value="gato" />
+                    <span>Gato</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <fieldset class="agenda-field">
+                <legend>Porte *</legend>
+                <div class="segmented segmented-3" role="radiogroup" aria-label="Porte do pet">
+                  <label>
+                    <input type="radio" name="size" value="P" />
+                    <span>Pequeno (P)</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="size" value="M" />
+                    <span>Médio (M)</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="size" value="G" />
+                    <span>Grande (G)</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <div class="agenda-field full">
+                <label for="notes">Observações</label>
+                <textarea
+                  id="notes"
+                  name="notes"
+                  rows="2"
+                  maxlength="1000"
+                  placeholder="Alergias, nós no pelo, comportamento, preferências de tosa..."
+                ></textarea>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Serviços -->
+          <div class="agenda-step">
+            <h2 class="agenda-step-title"><span class="agenda-step-number">3</span> Serviços desejados</h2>
+
+            <div class="agenda-field full">
+              <label for="services-input" id="services-label">Serviços desejados *</label>
+              <div class="combo" id="services-combo">
+                <div class="combo-control">
+                  <input
+                    type="text"
+                    id="services-input"
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded="false"
+                    aria-controls="services-listbox"
+                    aria-labelledby="services-label"
+                    autocomplete="off"
+                    placeholder="Busque e selecione um ou mais serviços"
+                  />
+                  <button type="button" class="combo-toggle" id="services-toggle" aria-label="Mostrar lista de serviços" tabindex="-1">▾</button>
+                </div>
+                <ul
+                  class="combo-list"
+                  id="services-listbox"
+                  role="listbox"
+                  aria-multiselectable="true"
+                  aria-labelledby="services-label"
+                  hidden
+                ></ul>
+              </div>
+              <div class="combo-chips" id="services-chips" aria-live="polite"></div>
+              <p class="agenda-hint">Você pode escolher mais de um serviço, por exemplo Banho + Tosa e Corte de Unha.</p>
+            </div>
+          </div>
+
+          <!-- 4. Data e horário -->
+          <div class="agenda-step">
+            <h2 class="agenda-step-title"><span class="agenda-step-number">4</span> Data e horário</h2>
+
+            <fieldset class="agenda-field full agenda-fieldset">
+              <legend>Escolha o dia *</legend>
+              <div class="date-strip" id="date-strip" role="group" aria-label="Datas disponíveis">
+                <p class="agenda-hint">Carregando datas...</p>
+              </div>
+              <button type="button" class="agenda-link-btn" id="load-more-days" hidden>
+                Carregar mais datas
+              </button>
+            </fieldset>
+
+            <fieldset class="agenda-field full agenda-fieldset">
+              <legend>Horário disponível *</legend>
+              <div class="slots" id="slots" role="group" aria-label="Horários disponíveis"></div>
+              <p class="agenda-hint" id="slots-status" aria-live="polite">
+                Selecione um dia para ver os horários disponíveis.
+              </p>
+            </fieldset>
+          </div>
+
+          <div class="agenda-submit-area">
+            <div id="turnstile-container" hidden></div>
+            <button type="submit" class="btn btn-gold agenda-submit-btn" id="agenda-submit">
+              Confirmar agendamento
+            </button>
+            <p class="agenda-security-note">
+              Proteção contra envios automáticos ativa. Seus dados são usados apenas para o atendimento
+              e não são compartilhados.
+            </p>
+            <p class="agenda-alert" id="agenda-feedback" role="alert" aria-live="assertive" hidden></p>
+          </div>
+        </form>
+
+        <aside class="agenda-aside" aria-label="Informações e resumo">
+          <div class="aside-card aside-card-dark">
+            <h2>Atendimento</h2>
+            <div class="aside-hours" id="agenda-hours">
+              <p class="aside-muted">Carregando horários...</p>
+            </div>
+            <div class="aside-divider"></div>
+            <p class="aside-address">
+              <strong>Endereço</strong><br />
+              Av. Pres. Getúlio Vargas, 2779 — Bela Vista<br />
+              Alvorada/RS — entrada ao lado pela Av. Maringá
+            </p>
+            <a
+              href="https://wa.me/5551998104970"
+              class="btn btn-whatsapp btn-sm aside-whatsapp"
+              id="aside-whatsapp"
+              target="_blank"
+              rel="noopener"
+            >
+              Falar no WhatsApp
+            </a>
+          </div>
+
+          <div class="aside-card aside-summary">
+            <h2>Resumo</h2>
+            <dl id="agenda-summary">
+              <div><dt>Serviços</dt><dd id="summary-services">Nenhum selecionado</dd></div>
+              <div><dt>Pet</dt><dd id="summary-pet">—</dd></div>
+              <div><dt>Data</dt><dd id="summary-date">—</dd></div>
+              <div><dt>Horário</dt><dd id="summary-time">—</dd></div>
+            </dl>
+          </div>
+
+          <div class="aside-card aside-tips">
+            <h2>Importante</h2>
+            <ul>
+              <li>A solicitação fica registrada na agenda e a equipe confirma pelo WhatsApp.</li>
+              <li>Chegue com alguns minutos de antecedência e traga a carteirinha de vacinação se possível.</li>
+              <li>Para remarcar ou cancelar, fale com a equipe pelo WhatsApp.</li>
+            </ul>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Confirmação -->
+    <section class="agenda-success-section" id="agenda-success" hidden>
+      <div class="container">
+        <div class="success-card">
+          <div class="success-icon" aria-hidden="true">✓</div>
+          <span class="section-eyebrow">Solicitação recebida</span>
+          <h1>Agendamento solicitado!</h1>
+          <p class="success-lead" id="success-lead">
+            Sua solicitação foi registrada na agenda. A equipe confirmará os detalhes pelo WhatsApp.
+          </p>
+          <div class="success-summary" id="success-summary"></div>
+          <div class="success-actions">
+            <button type="button" class="btn btn-gold" id="new-booking-btn">Fazer outra agenda</button>
+            <a href="/" class="btn btn-outline-gold">Voltar ao site</a>
+          </div>
+          <a
+            href="#"
+            class="success-whatsapp-link"
+            id="success-whatsapp"
+            target="_blank"
+            rel="noopener"
+          >
+            Abrir o resumo no WhatsApp
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>© <span id="current-year"></span> MS Estética Animal — Pet Banho e Tosa. Todos os direitos reservados.</span>
+      <span><a href="/">Voltar ao site</a></span>
+    </div>
+  </footer>
+
+  <script src="/js/pow.js"></script>
+  <script src="/js/agenda.js"></script>
+</body>
+</html>

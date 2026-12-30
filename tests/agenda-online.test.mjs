@@ -1,0 +1,652 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { after, before, test } from 'node:test';
+import { getPlatformProxy } from 'wrangler';
+import worker from '../src/worker.js';
+
+const require = createRequire(import.meta.url);
+const pow = require('../js/pow.js');
+
+const ORIGIN = 'https://site.test';
+const SESSION_TOKEN = 'token-agenda-teste-com-mais-de-vinte-caracteres';
+const MIGRATIONS_DIR = new URL('../migrations/', import.meta.url);
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+
+let platform;
+let db;
+let ipCounter = 0;
+
+function uniqueIp() {
+  ipCounter += 1;
+  return `10.${(ipCounter >> 16) & 255}.${(ipCounter >> 8) & 255}.${(ipCounter & 255) || 1}`;
+}
+
+async function applyMigrations() {
+  for (const file of readdirSync(MIGRATIONS_DIR).sort()) {
+    const statements = readFileSync(new URL(file, MIGRATIONS_DIR), 'utf8')
+      .split(/;\s*(?:\n|$)/)
+      .filter((statement) => statement.replace(/^\s*--.*$/gm, '').trim());
+    await db.batch(statements.map((statement) => db.prepare(statement)));
+  }
+}
+
+async function call(method, path, body, { authenticated = false, ip, headers = {}, env } = {}) {
+  const requestHeaders = {
+    Origin: ORIGIN,
+    'CF-Connecting-IP': ip || uniqueIp(),
+    ...headers,
+  };
+  if (authenticated) requestHeaders.Cookie = `ms_admin_session=${SESSION_TOKEN}`;
+  if (body !== undefined) requestHeaders['Content-Type'] = 'application/json';
+  const response = await worker.fetch(
+    new Request(`${ORIGIN}${path}`, {
+      method,
+      headers: requestHeaders,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+    env || { DB: db }
+  );
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {
+    data = {};
+  }
+  return { status: response.status, ...data };
+}
+
+async function ok(method, path, body, options) {
+  const result = await call(method, path, body, options);
+  assert.ok(result.ok, `${method} ${path}: ${result.error}`);
+  return result;
+}
+
+function getChallenge(ip, env) {
+  return call('POST', '/api/agenda/challenge', {}, { ip, env });
+}
+
+async function solveChallenge(ip = uniqueIp(), env) {
+  const result = await getChallenge(ip, env);
+  assert.ok(result.ok, result.error);
+  return pow.solveChallenge(result.challenge);
+}
+
+async function createAgendaBooking(overrides = {}, { ip = uniqueIp(), env } = {}) {
+  const proof = await solveChallenge(ip, env);
+  return call(
+    'POST',
+    '/api/agenda/bookings',
+    {
+      tutorName: 'Maria Silva',
+      phone: '(51) 99999-0001',
+      petName: 'Thor',
+      species: 'cao',
+      size: 'M',
+      petBreed: 'SRD',
+      notes: '',
+      address: '',
+      serviceIds: [8],
+      ...overrides,
+      ...proof,
+    },
+    { ip, env }
+  );
+}
+
+function addDaysText(dateText, days) {
+  const [year, month, day] = dateText.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+function weekdayOf(dateText) {
+  return new Date(`${dateText}T00:00:00Z`).getUTCDay();
+}
+
+async function getConfig() {
+  return ok('GET', '/api/agenda/config');
+}
+
+async function findOpenDate(minOffset = 2) {
+  const config = await getConfig();
+  const openWeekdays = new Set(
+    config.schedule.filter((row) => row.isOpen).map((row) => Number(row.weekday))
+  );
+  for (let offset = minOffset; offset < minOffset + 14; offset += 1) {
+    const date = addDaysText(config.today, offset);
+    if (openWeekdays.has(weekdayOf(date))) return date;
+  }
+  throw new Error('Nenhuma data aberta encontrada para o teste.');
+}
+
+function nextWeekday(dateText, targetWeekday, minOffset = 1) {
+  for (let offset = minOffset; offset <= minOffset + 6; offset += 1) {
+    const candidate = addDaysText(dateText, offset);
+    if (weekdayOf(candidate) === targetWeekday) return candidate;
+  }
+  throw new Error('Dia da semana não encontrado.');
+}
+
+function defaultHours() {
+  return Array.from({ length: 7 }, (_, weekday) => ({
+    weekday,
+    isOpen: weekday !== 0,
+    openTime: '09:00',
+    closeTime: '19:00',
+    breakStart: '12:00',
+    breakEnd: '13:00',
+    capacity: 2,
+  }));
+}
+
+before(async () => {
+  platform = await getPlatformProxy({ persist: false });
+  db = platform.env.DB;
+  await applyMigrations();
+  await db.batch([
+    db.prepare(
+      `INSERT INTO admins (id, email, password_hash, password_salt)
+       VALUES (1, 'admin@agenda.test', '-', '-')`
+    ),
+    db
+      .prepare('INSERT INTO sessions (token_hash, admin_id, expires_at) VALUES (?, 1, ?)')
+      .bind(sha256(SESSION_TOKEN), Date.now() + 3600000),
+  ]);
+});
+
+after(() => platform.dispose());
+
+test('prova de trabalho em SHA-256 confere com node:crypto e resolve desafios', async () => {
+  for (const text of ['', 'abc', 'ação com acento', 'a'.repeat(200)]) {
+    assert.equal(pow.sha256Hex(text), sha256(text));
+  }
+  const challenge = { id: 'desafio-teste-123', difficulty: 3 };
+  const proof = await pow.solveChallenge(challenge);
+  assert.equal(proof.challengeId, challenge.id);
+  assert.match(proof.challengeAnswer, /^\d+$/);
+  assert.ok(sha256(`${challenge.id}:${proof.challengeAnswer}`).startsWith('000'));
+  await assert.rejects(() => pow.solveChallenge({ id: '', difficulty: 3 }));
+});
+
+test('configuração, dias e disponibilidade padrão da agenda', async () => {
+  const config = await getConfig();
+  assert.equal(config.timezone, 'America/Sao_Paulo');
+  assert.equal(config.slotMinutes, 60);
+  assert.equal(config.minLeadMinutes, 60);
+  assert.equal(config.maxAdvanceDays, 60);
+  assert.equal(config.turnstileSiteKey, '');
+  assert.equal(config.schedule.length, 7);
+  const sunday = config.schedule.find((row) => row.weekday === 0);
+  const monday = config.schedule.find((row) => row.weekday === 1);
+  assert.equal(sunday.isOpen, false);
+  assert.equal(monday.isOpen, true);
+  assert.equal(monday.openTime, '09:00');
+  assert.equal(monday.closeTime, '19:00');
+  assert.equal(monday.breakStart, '12:00');
+  assert.equal(monday.breakEnd, '13:00');
+
+  const from = addDaysText(config.today, 1);
+  const { days, today } = await ok('GET', `/api/agenda/days?from=${from}&days=14`);
+  assert.equal(today, config.today);
+  assert.equal(days.length, 14);
+  const closedDay = days.find((day) => day.weekday === 0);
+  assert.ok(closedDay, 'deve haver um domingo no período');
+  assert.equal(closedDay.isOpen, false);
+  assert.equal(closedDay.available, false);
+  assert.equal(closedDay.reason, 'closed');
+  const openDay = days.find((day) => day.weekday === 1);
+  assert.equal(openDay.available, true);
+  assert.equal(openDay.slotsCount, 9);
+
+  const capped = await ok('GET', `/api/agenda/days?from=${from}&days=100`);
+  assert.equal(capped.days.length, 31);
+
+  const openDate = await findOpenDate(2);
+  const availability = await ok('GET', `/api/agenda/availability?date=${openDate}`);
+  assert.equal(availability.isOpen, true);
+  assert.equal(availability.capacity, 2);
+  assert.equal(availability.slotMinutes, 60);
+  assert.equal(availability.slots.length, 9);
+  assert.ok(availability.slots.every((slot) => slot.remaining === 2));
+  const times = availability.slots.map((slot) => slot.time);
+  assert.deepEqual(times, [
+    '09:00',
+    '10:00',
+    '11:00',
+    '13:00',
+    '14:00',
+    '15:00',
+    '16:00',
+    '17:00',
+    '18:00',
+  ]);
+
+  assert.equal((await call('GET', '/api/agenda/availability?date=invalida')).status, 400);
+  const beyond = await ok('GET', `/api/agenda/availability?date=${addDaysText(config.today, 90)}`);
+  assert.equal(beyond.isOpen, false);
+  assert.equal(beyond.reason, 'beyond');
+  const emptyDays = await ok('GET', `/api/agenda/days?from=${addDaysText(config.today, 90)}`);
+  assert.deepEqual(emptyDays.days, []);
+});
+
+test('desafio é obrigatório, de uso único e honeypot/origem bloqueiam bots', async () => {
+  const date = await findOpenDate(2);
+  const base = {
+    tutorName: 'Bot Teste',
+    phone: '(51) 98888-0001',
+    petName: 'Rex',
+    species: 'cao',
+    size: 'P',
+    serviceIds: [8],
+    date,
+    time: '09:00',
+  };
+
+  const missing = await call('POST', '/api/agenda/bookings', base);
+  assert.equal(missing.status, 400);
+  assert.equal(missing.code, 'CHALLENGE_INVALID');
+
+  const ip = uniqueIp();
+  const challengeResult = await getChallenge(ip);
+  assert.ok(challengeResult.ok);
+  const { id, difficulty } = challengeResult.challenge;
+  let wrongAnswer = 0;
+  while (sha256(`${id}:${wrongAnswer}`).startsWith('0'.repeat(difficulty))) wrongAnswer += 1;
+  const wrong = await call(
+    'POST',
+    '/api/agenda/bookings',
+    { ...base, challengeId: id, challengeAnswer: String(wrongAnswer) },
+    { ip }
+  );
+  assert.equal(wrong.status, 400);
+  assert.equal(wrong.code, 'CHALLENGE_INVALID');
+
+  const correct = await pow.solveChallenge(challengeResult.challenge);
+  const reused = await call('POST', '/api/agenda/bookings', { ...base, ...correct }, { ip });
+  assert.equal(reused.status, 400, 'o desafio consumido não pode ser reutilizado');
+
+  const honeypotProof = await solveChallenge();
+  const honeypot = await call('POST', '/api/agenda/bookings', {
+    ...base,
+    ...honeypotProof,
+    website: 'https://spam.example',
+  });
+  assert.equal(honeypot.status, 400);
+  assert.equal(honeypot.code, 'INVALID_SUBMISSION');
+
+  const evilOrigin = await call(
+    'POST',
+    '/api/agenda/bookings',
+    base,
+    { headers: { Origin: 'https://site-malicioso.test' } }
+  );
+  assert.equal(evilOrigin.status, 403);
+
+  const legacy = await call('POST', '/api/bookings', {
+    tutorName: 'Legado',
+    petType: 'Cão',
+    petName: 'Mel',
+    serviceId: 8,
+  });
+  assert.equal(legacy.status, 400);
+  assert.equal(legacy.code, 'CHALLENGE_INVALID');
+
+  const count = await db
+    .prepare("SELECT COUNT(*) AS total FROM bookings WHERE tutor_name = 'Bot Teste'")
+    .first();
+  assert.equal(count.total, 0);
+});
+
+test('agendamento com vários serviços, ocupação e autopreenchimento por telefone', async () => {
+  const servicesData = await ok('GET', '/api/services');
+  const catalog = new Map(servicesData.services.map((service) => [service.id, service]));
+  const date = await findOpenDate(2);
+
+  const created = await createAgendaBooking({
+    date,
+    time: '09:00',
+    serviceIds: [18, 29],
+    species: 'gato',
+    size: 'P',
+    petName: 'Thor',
+    petBreed: 'Siamês',
+    notes: 'Não gosta de secador',
+  });
+  assert.equal(created.status, 201, created.error);
+  const booking = created.booking;
+  assert.equal(booking.source, 'agenda');
+  assert.equal(booking.bookingDate, date);
+  assert.equal(booking.bookingTime, '09:00');
+  assert.equal(booking.phone, '(51) 99999-0001');
+  assert.equal(booking.status, 'novo');
+  assert.deepEqual(
+    booking.services.map((service) => service.id),
+    [18, 29]
+  );
+  assert.deepEqual(
+    booking.services.map((service) => service.name),
+    [catalog.get(18).name, catalog.get(29).name]
+  );
+  assert.match(created.whatsappMessage, /Thor/);
+  assert.match(created.whatsappMessage, /09:00/);
+  assert.ok(created.whatsappMessage.includes(catalog.get(18).name));
+  assert.ok(created.whatsappMessage.includes(catalog.get(29).name));
+
+  const availability = await ok('GET', `/api/agenda/availability?date=${date}`);
+  const slot9 = availability.slots.find((slot) => slot.time === '09:00');
+  assert.equal(slot9.remaining, 1);
+  assert.equal(availability.slots.find((slot) => slot.time === '10:00').remaining, 2);
+
+  const lookupUrl = `/api/agenda/client?phone=${encodeURIComponent('+55 (51) 99999-0001')}`;
+  const found = await ok('GET', lookupUrl);
+  assert.equal(found.found, true);
+  assert.equal(found.client.name, 'Maria Silva');
+  assert.equal(found.pets.length, 1);
+  assert.deepEqual(
+    {
+      name: found.pets[0].name,
+      species: found.pets[0].species,
+      size: found.pets[0].size,
+      breed: found.pets[0].breed,
+      notes: found.pets[0].notes,
+    },
+    { name: 'Thor', species: 'gato', size: 'P', breed: 'Siamês', notes: 'Não gosta de secador' }
+  );
+
+  const second = await createAgendaBooking({
+    date,
+    time: '10:00',
+    phone: '51999990001',
+    petName: 'thor',
+    species: 'gato',
+    petBreed: 'Persa',
+    size: 'G',
+    notes: 'Atualizado',
+    serviceIds: [23],
+  });
+  assert.equal(second.status, 201, second.error);
+
+  const lookupAfter = await ok('GET', '/api/agenda/client?phone=51999990001');
+  assert.equal(lookupAfter.pets.length, 1, 'pet com mesmo nome é atualizado, não duplicado');
+  assert.equal(lookupAfter.pets[0].breed, 'Persa');
+  assert.equal(lookupAfter.pets[0].size, 'G');
+  assert.equal(lookupAfter.pets[0].notes, 'Atualizado');
+
+  const admin = await ok('GET', '/api/admin/bookings', undefined, { authenticated: true });
+  const saved = admin.bookings.find((item) => item.id === booking.id);
+  assert.equal(saved.phone, '(51) 99999-0001');
+  assert.equal(saved.bookingDate, date);
+  assert.equal(saved.bookingTime, '09:00');
+  assert.equal(saved.services.length, 2);
+  assert.deepEqual(saved.rules.map((rule) => rule.role), ['banhista', 'tosador']);
+  assert.equal(saved.petSpecies, 'gato');
+  assert.equal(saved.petSize, 'P');
+
+  const unknown = await ok('GET', '/api/agenda/client?phone=51999999999');
+  assert.equal(unknown.found, false);
+  assert.deepEqual(unknown.pets, []);
+});
+
+test('capacidade do horário, conflito e cancelamento liberam vaga', async () => {
+  const date = await findOpenDate(4);
+  const first = await createAgendaBooking(
+    { date, time: '15:00', phone: '(51) 97777-0001', petName: 'Bolt' },
+    { ip: uniqueIp() }
+  );
+  const second = await createAgendaBooking(
+    { date, time: '15:00', phone: '(51) 97777-0002', petName: 'Luna' },
+    { ip: uniqueIp() }
+  );
+  assert.equal(first.status, 201, first.error);
+  assert.equal(second.status, 201, second.error);
+
+  const full = await ok('GET', `/api/agenda/availability?date=${date}`);
+  assert.equal(full.slots.some((slot) => slot.time === '15:00'), false);
+
+  const blocked = await createAgendaBooking({
+    date,
+    time: '15:00',
+    phone: '(51) 97777-0003',
+    petName: 'Max',
+  });
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.code, 'SLOT_UNAVAILABLE');
+
+  const cancelled = await ok(
+    'PATCH',
+    `/api/admin/bookings/${first.booking.id}`,
+    { status: 'cancelado' },
+    { authenticated: true }
+  );
+  assert.equal(cancelled.booking.status, 'cancelado');
+
+  const reopened = await ok('GET', `/api/agenda/availability?date=${date}`);
+  const slot = reopened.slots.find((item) => item.time === '15:00');
+  assert.ok(slot);
+  assert.equal(slot.remaining, 1);
+
+  const replacement = await createAgendaBooking({
+    date,
+    time: '15:00',
+    phone: '(51) 97777-0003',
+    petName: 'Max',
+  });
+  assert.equal(replacement.status, 201, replacement.error);
+});
+
+test('validações de campos, serviços e Táxi Pet sem endereço', async () => {
+  const date = await findOpenDate(2);
+
+  const invalidPhone = await createAgendaBooking({ date, phone: '123' });
+  assert.equal(invalidPhone.status, 400);
+  assert.equal(invalidPhone.code, 'INVALID_PHONE');
+
+  assert.equal((await createAgendaBooking({ date, species: 'ave' })).status, 400);
+  assert.equal((await createAgendaBooking({ date, size: 'X' })).status, 400);
+  assert.equal((await createAgendaBooking({ date, serviceIds: [99999] })).status, 400);
+  assert.equal(
+    (await createAgendaBooking({ date, serviceIds: [8, 9, 10, 11, 12, 13, 14, 15, 16] })).status,
+    400
+  );
+  const taxiWithoutAddress = await createAgendaBooking({
+    date,
+    time: '09:00',
+    serviceIds: [7],
+    address: '',
+  });
+  assert.equal(taxiWithoutAddress.status, 400);
+  assert.match(taxiWithoutAddress.error, /Endereço/);
+});
+
+test('limite por telefone e por IP bloqueiam excesso de tentativas', async () => {
+  const date = await findOpenDate(6);
+  const times = ['09:00', '10:00', '11:00', '13:00', '14:00', '15:00'];
+  for (const time of times) {
+    const result = await createAgendaBooking({
+      date,
+      time,
+      phone: '(51) 96666-0001',
+      petName: `Pet ${time}`,
+    });
+    assert.equal(result.status, 201, `${time}: ${result.error}`);
+  }
+  const seventh = await createAgendaBooking({
+    date,
+    time: '16:00',
+    phone: '(51) 96666-0001',
+    petName: 'Pet extra',
+  });
+  assert.equal(seventh.status, 429);
+  assert.equal(seventh.code, 'RATE_LIMITED');
+  assert.match(seventh.error, /Este telefone/);
+
+  const ip = '203.0.113.250';
+  for (let attempt = 1; attempt <= 12; attempt += 1) {
+    const result = await call('POST', '/api/agenda/bookings', {}, { ip });
+    assert.equal(result.status, 400, `tentativa ${attempt}`);
+  }
+  const blockedIp = await call('POST', '/api/agenda/bookings', {}, { ip });
+  assert.equal(blockedIp.status, 429);
+  assert.equal(blockedIp.code, 'RATE_LIMITED');
+});
+
+test('Turnstile opcional exige token quando configurado', async () => {
+  const env = {
+    DB: db,
+    TURNSTILE_SITE_KEY: 'site-key-teste',
+    TURNSTILE_SECRET_KEY: 'secret-key-teste',
+  };
+  const config = await ok('GET', '/api/agenda/config', undefined, { env });
+  assert.equal(config.turnstileSiteKey, 'site-key-teste');
+
+  const ip = uniqueIp();
+  const proof = await solveChallenge(ip, env);
+  const date = await findOpenDate(2);
+  const withoutToken = await call(
+    'POST',
+    '/api/agenda/bookings',
+    {
+      tutorName: 'Sem Token',
+      phone: '(51) 95555-0001',
+      petName: 'Nina',
+      species: 'cao',
+      size: 'P',
+      serviceIds: [8],
+      date,
+      time: '16:00',
+      ...proof,
+    },
+    { ip, env }
+  );
+  assert.equal(withoutToken.status, 400);
+  assert.equal(withoutToken.code, 'SECURITY_CHECK_FAILED');
+});
+
+test('painel configura horários, antecedências e datas bloqueadas', async () => {
+  const unauth = await call('GET', '/api/admin/schedule');
+  assert.equal(unauth.status, 401);
+
+  const initial = await ok('GET', '/api/admin/schedule', undefined, { authenticated: true });
+  assert.equal(initial.settings.slotMinutes, 60);
+  assert.equal(initial.settings.minLeadMinutes, 60);
+  assert.equal(initial.settings.maxAdvanceDays, 60);
+  assert.equal(initial.hours.length, 7);
+  assert.equal(initial.blockedDates.length, 0);
+
+  const customHours = Array.from({ length: 7 }, (_, weekday) => ({
+    weekday,
+    isOpen: weekday !== 0,
+    openTime: '08:00',
+    closeTime: '12:00',
+    breakStart: '10:00',
+    breakEnd: '10:30',
+    capacity: 3,
+  }));
+
+  const invalidBreak = customHours.map((row) =>
+    row.weekday === 1 ? { ...row, breakStart: '07:00' } : row
+  );
+  assert.equal(
+    (
+      await call(
+        'PUT',
+        '/api/admin/schedule',
+        { slotMinutes: 30, minLeadMinutes: 0, maxAdvanceDays: 15, hours: invalidBreak },
+        { authenticated: true }
+      )
+    ).status,
+    400
+  );
+
+  const duplicateDay = customHours.map((row, index) =>
+    index === 6 ? { ...row, weekday: 1 } : row
+  );
+  assert.equal(
+    (
+      await call(
+        'PUT',
+        '/api/admin/schedule',
+        { slotMinutes: 30, minLeadMinutes: 0, maxAdvanceDays: 15, hours: duplicateDay },
+        { authenticated: true }
+      )
+    ).status,
+    400
+  );
+
+  const updated = await ok(
+    'PUT',
+    '/api/admin/schedule',
+    { slotMinutes: 30, minLeadMinutes: 0, maxAdvanceDays: 15, hours: customHours },
+    { authenticated: true }
+  );
+  assert.equal(updated.settings.slotMinutes, 30);
+  assert.equal(updated.settings.minLeadMinutes, 0);
+  assert.equal(updated.settings.maxAdvanceDays, 15);
+
+  const config = await getConfig();
+  assert.equal(config.slotMinutes, 30);
+  assert.equal(config.maxAdvanceDays, 15);
+  assert.equal(config.schedule.find((row) => row.weekday === 1).closeTime, '12:00');
+
+  const monday = nextWeekday(config.today, 1, 10);
+  const availability = await ok('GET', `/api/agenda/availability?date=${monday}`);
+  assert.equal(availability.isOpen, true);
+  assert.equal(availability.capacity, 3);
+  assert.deepEqual(
+    availability.slots.map((slot) => slot.time),
+    ['08:00', '08:30', '09:00', '09:30', '10:30', '11:00', '11:30']
+  );
+  assert.ok(availability.slots.every((slot) => slot.remaining === 3));
+
+  const blocked = await ok(
+    'POST',
+    '/api/admin/schedule/blocked',
+    { date: monday, reason: 'Feriado teste' },
+    { authenticated: true }
+  );
+  assert.equal(blocked.status, 201);
+  assert.ok(blocked.blockedDates.some((item) => item.date === monday));
+
+  const blockedDay = await ok('GET', `/api/agenda/availability?date=${monday}`);
+  assert.equal(blockedDay.isOpen, false);
+  assert.equal(blockedDay.reason, 'blocked');
+  assert.equal(blockedDay.blockedReason, 'Feriado teste');
+
+  const days = await ok('GET', `/api/agenda/days?from=${monday}&days=1`);
+  assert.equal(days.days[0].available, false);
+  assert.equal(days.days[0].reason, 'blocked');
+
+  const blockedBooking = await createAgendaBooking({
+    date: monday,
+    time: '08:00',
+    phone: '(51) 94444-0001',
+  });
+  assert.equal(blockedBooking.status, 409);
+  assert.equal(blockedBooking.code, 'SLOT_UNAVAILABLE');
+
+  const unblocked = await ok(
+    'DELETE',
+    `/api/admin/schedule/blocked/${monday}`,
+    undefined,
+    { authenticated: true }
+  );
+  assert.equal(unblocked.blockedDates.length, 0);
+  const freeAgain = await ok('GET', `/api/agenda/availability?date=${monday}`);
+  assert.equal(freeAgain.slots.length, 7);
+
+  const restored = await ok(
+    'PUT',
+    '/api/admin/schedule',
+    {
+      slotMinutes: 60,
+      minLeadMinutes: 60,
+      maxAdvanceDays: 60,
+      hours: defaultHours(),
+    },
+    { authenticated: true }
+  );
+  assert.equal(restored.settings.slotMinutes, 60);
+  assert.equal(restored.settings.maxAdvanceDays, 60);
+  assert.equal(restored.hours.find((row) => row.weekday === 1).openTime, '09:00');
+});

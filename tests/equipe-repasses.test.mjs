@@ -23,8 +23,10 @@ async function applyMigrations(filter) {
   }
 }
 
-async function call(method, path, body, { authenticated = true } = {}) {
-  const headers = { Origin: ORIGIN };
+let testIpCounter = 10;
+
+async function call(method, path, body, { authenticated = true, ip } = {}) {
+  const headers = { Origin: ORIGIN, 'CF-Connecting-IP': ip || `203.0.113.${testIpCounter++ % 240}` };
   if (authenticated) headers.Cookie = `ms_admin_session=${SESSION_TOKEN}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await worker.fetch(
@@ -36,6 +38,24 @@ async function call(method, path, body, { authenticated = true } = {}) {
     { DB: db }
   );
   return { status: response.status, ...(await response.json()) };
+}
+
+async function solveChallenge(ip) {
+  const challengeResult = await call(
+    'POST',
+    '/api/agenda/challenge',
+    {},
+    { authenticated: false, ip }
+  );
+  assert.ok(challengeResult.ok, challengeResult.error);
+  const { id, difficulty } = challengeResult.challenge;
+  const prefix = '0'.repeat(difficulty);
+  for (let answer = 0; answer < 10000000; answer += 1) {
+    if (sha256(`${id}:${answer}`).startsWith(prefix)) {
+      return { challengeId: id, challengeAnswer: String(answer) };
+    }
+  }
+  throw new Error('Não foi possível resolver o desafio de segurança.');
 }
 
 async function ok(method, path, body) {
@@ -64,11 +84,20 @@ async function createService(name, roles) {
 }
 
 async function createBooking(service, extra = {}) {
+  const ip = `198.51.100.${testIpCounter++ % 240}`;
+  const challenge = await solveChallenge(ip);
   const result = await call(
     'POST',
     '/api/bookings',
-    { tutorName: 'Maria', petName: 'Thor', petType: 'Cão pequeno', serviceId: service.id, ...extra },
-    { authenticated: false }
+    {
+      tutorName: 'Maria',
+      petName: 'Thor',
+      petType: 'Cão pequeno',
+      serviceId: service.id,
+      ...challenge,
+      ...extra,
+    },
+    { authenticated: false, ip }
   );
   assert.equal(result.status, 201, result.error);
   return result.booking;

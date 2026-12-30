@@ -17,6 +17,27 @@ const ROLES = ['banhista', 'tosador', 'motorista'];
 const ROLE_LABELS = { banhista: 'Banhista', tosador: 'Tosador', motorista: 'Motorista' };
 const COMMISSION_TYPES = ['percent', 'fixed'];
 
+const SPECIES_LABELS = { cao: 'Cão', gato: 'Gato' };
+const SIZE_LABELS = { P: 'Pequeno', M: 'Médio', G: 'Grande' };
+const WEEKDAY_NAMES = [
+  'Domingo',
+  'Segunda-feira',
+  'Terça-feira',
+  'Quarta-feira',
+  'Quinta-feira',
+  'Sexta-feira',
+  'Sábado',
+];
+const AGENDA_OCCUPYING_STATUSES = ['novo', 'em_andamento', 'concluido'];
+const AGENDA_DEFAULTS = {
+  slotMinutes: 60,
+  minLeadMinutes: 60,
+  maxAdvanceDays: 60,
+  powDifficulty: 4,
+};
+const AGENDA_CHALLENGE_TTL_MS = 10 * 60 * 1000;
+const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+
 // O Brasil não adota horário de verão desde 2019: Brasília fica fixa em UTC-3.
 const LOCAL_UTC_OFFSET = '-03:00';
 const LOCAL_UTC_OFFSET_MS = -3 * 60 * 60 * 1000;
@@ -106,6 +127,94 @@ function parseNumber(value, label, { min = 0, max = 100000 } = {}) {
     throw new HttpError(400, `${label} inválido.`);
   }
   return number;
+}
+
+function normalizeBrazilPhone(value) {
+  const digits = String(value ?? '').replace(/\D/g, '');
+  let local = digits;
+  if (local.startsWith('55') && (local.length === 12 || local.length === 13)) {
+    local = local.slice(2);
+  }
+  if (local.length !== 10 && local.length !== 11) return null;
+
+  const ddd = Number(local.slice(0, 2));
+  if (!Number.isInteger(ddd) || ddd < 11 || ddd > 99) return null;
+  const subscriber = local.slice(2);
+  if (subscriber.length === 9) {
+    if (!subscriber.startsWith('9')) return null;
+  } else if (!/^[2-5]/.test(subscriber)) {
+    return null;
+  }
+  if (!/^\d+$/.test(subscriber)) return null;
+
+  return {
+    normalized: `55${local}`,
+    display:
+      subscriber.length === 9
+        ? `(${local.slice(0, 2)}) ${subscriber.slice(0, 5)}-${subscriber.slice(5)}`
+        : `(${local.slice(0, 2)}) ${subscriber.slice(0, 4)}-${subscriber.slice(4)}`,
+  };
+}
+
+function parsePhone(value, label = 'Telefone', { required = false } = {}) {
+  const text = String(value ?? '').trim();
+  if (!text) {
+    if (required) throw new HttpError(400, `${label} é obrigatório.`);
+    return null;
+  }
+  if (text.length > 40) throw new HttpError(400, `${label} inválido.`);
+  const parsed = normalizeBrazilPhone(text);
+  if (!parsed) {
+    throw new HttpError(
+      400,
+      'Informe um telefone válido com DDD (ex.: (51) 99999-9999).',
+      'INVALID_PHONE'
+    );
+  }
+  return parsed;
+}
+
+function isValidTime(value) {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+function timeToMinutes(value) {
+  if (!isValidTime(value)) return null;
+  const [hours, minutes] = value.split(':').map(Number);
+  return hours * 60 + minutes;
+}
+
+function minutesToTime(totalMinutes) {
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
+function weekdayOf(dateText) {
+  return new Date(`${dateText}T00:00:00Z`).getUTCDay();
+}
+
+function localDateText(ms = Date.now()) {
+  return new Date(ms + LOCAL_UTC_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+function localTimeMinutes(ms = Date.now()) {
+  const date = new Date(ms + LOCAL_UTC_OFFSET_MS);
+  return date.getUTCHours() * 60 + date.getUTCMinutes();
+}
+
+function formatDateBR(dateText) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText || '')) return dateText || '';
+  const [year, month, day] = dateText.split('-');
+  return `${day}/${month}/${year}`;
+}
+
+function clientIp(request) {
+  const cf = request.headers.get('CF-Connecting-IP');
+  if (cf && cf.trim()) return cf.trim();
+  const forwarded = request.headers.get('X-Forwarded-For');
+  if (forwarded && forwarded.trim()) return forwarded.split(',')[0].trim();
+  return 'local';
 }
 
 async function readJsonBody(request) {
@@ -214,6 +323,39 @@ function rowsToRules(rows = []) {
     .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role));
 }
 
+// Em agendamentos com vários serviços, cada função usa a regra mais alta entre
+// os serviços escolhidos (percentual tem preferência sobre valor fixo).
+function mergeRulesByRole(rows = []) {
+  const byRole = new Map();
+  for (const row of rows) {
+    const rule = {
+      role: row.role,
+      commissionType: row.commission_type,
+      commissionValue: row.commission_value,
+    };
+    if (!ROLES.includes(rule.role)) continue;
+    const current = byRole.get(rule.role);
+    if (!current) {
+      byRole.set(rule.role, rule);
+      continue;
+    }
+    if (current.commissionType !== rule.commissionType) {
+      if (rule.commissionType === 'percent') byRole.set(rule.role, rule);
+    } else if (rule.commissionValue > current.commissionValue) {
+      byRole.set(rule.role, rule);
+    }
+  }
+  return ROLES.filter((role) => byRole.has(role)).map((role) => byRole.get(role));
+}
+
+function mergeCurrentRulesForServices(currentByService, serviceIds) {
+  const rows = [];
+  for (const serviceId of serviceIds) {
+    for (const row of currentByService.get(serviceId) || []) rows.push(row);
+  }
+  return mergeRulesByRole(rows);
+}
+
 function computeCommissionCents(priceCents, { commissionType, commissionValue }) {
   if (commissionType === 'fixed') return Math.min(commissionValue, priceCents);
   return Math.round((priceCents * commissionValue) / 100);
@@ -301,6 +443,333 @@ function resolveFinancePeriod(searchParams) {
     throw new HttpError(400, 'A data inicial deve ser anterior ou igual à data final.');
   }
   return { from, to };
+}
+
+/* --------------------------------------------------------------------------
+   Agenda online: configurações, disponibilidade e anti-bot
+   -------------------------------------------------------------------------- */
+
+function clampIntSetting(raw, fallback, min, max) {
+  const number = Number(raw);
+  if (!Number.isInteger(number)) return fallback;
+  return Math.min(max, Math.max(min, number));
+}
+
+async function getAgendaGeneralSettings(env) {
+  const rows = await env.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'agenda_%'").all();
+  const map = {};
+  for (const row of rows.results || []) map[row.key] = row.value;
+  return {
+    slotMinutes: clampIntSetting(map.agenda_slot_minutes, AGENDA_DEFAULTS.slotMinutes, 15, 240),
+    minLeadMinutes: clampIntSetting(
+      map.agenda_min_lead_minutes,
+      AGENDA_DEFAULTS.minLeadMinutes,
+      0,
+      10080
+    ),
+    maxAdvanceDays: clampIntSetting(
+      map.agenda_max_advance_days,
+      AGENDA_DEFAULTS.maxAdvanceDays,
+      1,
+      365
+    ),
+    powDifficulty: clampIntSetting(
+      map.agenda_pow_difficulty,
+      AGENDA_DEFAULTS.powDifficulty,
+      2,
+      6
+    ),
+  };
+}
+
+async function getScheduleHours(env) {
+  const rows = await env.DB.prepare('SELECT * FROM schedule_hours ORDER BY weekday ASC').all();
+  return (rows.results || []).map((row) => ({
+    weekday: row.weekday,
+    weekdayName: WEEKDAY_NAMES[row.weekday] || '',
+    isOpen: Boolean(row.is_open),
+    openTime: row.open_time,
+    closeTime: row.close_time,
+    breakStart: row.break_start || '',
+    breakEnd: row.break_end || '',
+    capacity: row.capacity,
+  }));
+}
+
+async function getBlockedDates(env) {
+  const rows = await env.DB.prepare(
+    'SELECT date, reason, created_at FROM schedule_blocked_dates ORDER BY date ASC'
+  ).all();
+  return (rows.results || []).map((row) => ({
+    date: row.date,
+    reason: row.reason || '',
+    createdAt: row.created_at,
+  }));
+}
+
+function slotTimesForDay(hours, slotMinutes) {
+  if (!hours || !hours.isOpen) return [];
+  const open = timeToMinutes(hours.openTime);
+  const close = timeToMinutes(hours.closeTime);
+  if (open === null || close === null || close <= open) return [];
+
+  const breakStart =
+    hours.breakStart && isValidTime(hours.breakStart) ? timeToMinutes(hours.breakStart) : null;
+  const breakEnd =
+    hours.breakEnd && isValidTime(hours.breakEnd) ? timeToMinutes(hours.breakEnd) : null;
+  const hasBreak = breakStart !== null && breakEnd !== null && breakEnd > breakStart;
+
+  const slots = [];
+  for (let start = open; start + slotMinutes <= close; start += slotMinutes) {
+    const end = start + slotMinutes;
+    if (hasBreak && start < breakEnd && end > breakStart) continue;
+    slots.push({ time: minutesToTime(start), endTime: minutesToTime(end), startMinutes: start });
+  }
+  return slots;
+}
+
+async function loadAgendaDayContext(env, fromDate, toDate) {
+  const [settings, hours, blockedRows, countRows] = await Promise.all([
+    getAgendaGeneralSettings(env),
+    getScheduleHours(env),
+    env.DB.prepare('SELECT date, reason FROM schedule_blocked_dates').all(),
+    env.DB.prepare(
+      `SELECT booking_date, booking_time, COUNT(*) AS occupied
+         FROM bookings
+        WHERE booking_date >= ? AND booking_date <= ?
+          AND status IN ('novo', 'em_andamento', 'concluido')
+        GROUP BY booking_date, booking_time`
+    )
+      .bind(fromDate, toDate)
+      .all(),
+  ]);
+
+  const blockedByDate = new Map();
+  for (const row of blockedRows.results || []) blockedByDate.set(row.date, row.reason || '');
+
+  const countsByDate = new Map();
+  for (const row of countRows.results || []) {
+    if (!countsByDate.has(row.booking_date)) countsByDate.set(row.booking_date, new Map());
+    countsByDate.get(row.booking_date).set(row.booking_time, row.occupied);
+  }
+
+  return { settings, hours, blockedByDate, countsByDate, today: localDateText() };
+}
+
+function buildDayAvailability(dateText, ctx) {
+  const weekday = weekdayOf(dateText);
+  const result = {
+    date: dateText,
+    weekday,
+    weekdayName: WEEKDAY_NAMES[weekday] || '',
+    isOpen: false,
+    reason: '',
+    blockedReason: '',
+    hours: null,
+    capacity: 0,
+    slotMinutes: ctx.settings.slotMinutes,
+    slots: [],
+  };
+
+  const { today, settings } = ctx;
+  if (dateText < today) {
+    result.reason = 'past';
+    return result;
+  }
+  if (dateText > addDays(today, settings.maxAdvanceDays)) {
+    result.reason = 'beyond';
+    return result;
+  }
+  if (ctx.blockedByDate.has(dateText)) {
+    result.reason = 'blocked';
+    result.blockedReason = ctx.blockedByDate.get(dateText) || '';
+    return result;
+  }
+
+  const hours = ctx.hours.find((item) => item.weekday === weekday);
+  if (!hours || !hours.isOpen) {
+    result.reason = 'closed';
+    return result;
+  }
+
+  result.isOpen = true;
+  result.capacity = hours.capacity;
+  result.hours = {
+    openTime: hours.openTime,
+    closeTime: hours.closeTime,
+    breakStart: hours.breakStart,
+    breakEnd: hours.breakEnd,
+  };
+
+  const occupied = ctx.countsByDate.get(dateText) || new Map();
+  const nowMinutes = localTimeMinutes();
+  const isToday = dateText === today;
+
+  for (const slot of slotTimesForDay(hours, settings.slotMinutes)) {
+    if (isToday && slot.startMinutes < nowMinutes + settings.minLeadMinutes) continue;
+    const used = occupied.get(slot.time) || 0;
+    const remaining = Math.max(0, hours.capacity - used);
+    if (remaining <= 0) continue;
+    result.slots.push({ time: slot.time, endTime: slot.endTime, remaining });
+  }
+
+  if (!result.slots.length) result.reason = 'full';
+  return result;
+}
+
+async function getDayAvailability(env, dateText) {
+  const ctx = await loadAgendaDayContext(env, dateText, dateText);
+  return buildDayAvailability(dateText, ctx);
+}
+
+async function consumeRateLimit(env, rawKey, max, windowMs) {
+  const key = await sha256Hex(rawKey);
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    'SELECT count, window_start FROM agenda_rate_limits WHERE key = ?'
+  )
+    .bind(key)
+    .first();
+
+  if (!row || now - row.window_start >= windowMs) {
+    await env.DB.prepare(
+      `INSERT INTO agenda_rate_limits (key, count, window_start) VALUES (?, 1, ?)
+       ON CONFLICT(key) DO UPDATE SET count = 1, window_start = excluded.window_start`
+    )
+      .bind(key, now)
+      .run();
+    return { allowed: true };
+  }
+  if (row.count >= max) {
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.max(1, Math.ceil((row.window_start + windowMs - now) / 1000)),
+    };
+  }
+  await env.DB.prepare('UPDATE agenda_rate_limits SET count = count + 1 WHERE key = ?')
+    .bind(key)
+    .run();
+  return { allowed: true };
+}
+
+async function enforceRateLimit(env, rawKey, max, windowMs, message) {
+  const result = await consumeRateLimit(env, rawKey, max, windowMs);
+  if (result.allowed) return;
+  const error = new HttpError(429, message, 'RATE_LIMITED');
+  error.retryAfterSeconds = result.retryAfterSeconds;
+  throw error;
+}
+
+async function createAgendaChallenge(env) {
+  const settings = await getAgendaGeneralSettings(env);
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM agenda_challenges WHERE expires_at <= ?').bind(now),
+    env.DB.prepare('DELETE FROM agenda_rate_limits WHERE window_start <= ?').bind(
+      now - 24 * 60 * 60 * 1000
+    ),
+  ]);
+
+  const id = randomBase64Url(18);
+  const difficulty = settings.powDifficulty;
+  const expiresAt = now + AGENDA_CHALLENGE_TTL_MS;
+  await env.DB.prepare(
+    'INSERT INTO agenda_challenges (id, difficulty, expires_at) VALUES (?, ?, ?)'
+  )
+    .bind(id, difficulty, expiresAt)
+    .run();
+  return { id, difficulty, expiresAt };
+}
+
+async function verifyAgendaChallenge(env, challengeId, challengeAnswer) {
+  const id = String(challengeId ?? '').trim();
+  const answer = String(challengeAnswer ?? '').trim();
+  if (!id || id.length > 100 || !/^\d{1,12}$/.test(answer)) {
+    throw new HttpError(
+      400,
+      'Verificação de segurança inválida. Recarregue a página e tente novamente.',
+      'CHALLENGE_INVALID'
+    );
+  }
+
+  const row = await env.DB.prepare(
+    'SELECT difficulty, expires_at FROM agenda_challenges WHERE id = ?'
+  )
+    .bind(id)
+    .first();
+  if (!row || row.expires_at <= Date.now()) {
+    throw new HttpError(
+      400,
+      'A verificação de segurança expirou. Tente novamente.',
+      'CHALLENGE_EXPIRED'
+    );
+  }
+
+  const deleted = await env.DB.prepare('DELETE FROM agenda_challenges WHERE id = ?')
+    .bind(id)
+    .run();
+  if (!deleted.meta || !deleted.meta.changes) {
+    throw new HttpError(
+      400,
+      'Verificação de segurança inválida. Recarregue a página e tente novamente.',
+      'CHALLENGE_INVALID'
+    );
+  }
+
+  const digest = await sha256Hex(`${id}:${answer}`);
+  if (!digest.startsWith('0'.repeat(row.difficulty))) {
+    throw new HttpError(
+      400,
+      'Verificação de segurança inválida. Recarregue a página e tente novamente.',
+      'CHALLENGE_INVALID'
+    );
+  }
+}
+
+function isTurnstileEnabled(env) {
+  return Boolean(env.TURNSTILE_SECRET_KEY && env.TURNSTILE_SITE_KEY);
+}
+
+async function verifyTurnstile(env, request, token) {
+  if (!isTurnstileEnabled(env)) return;
+  const value = typeof token === 'string' ? token.trim() : '';
+  if (!value) {
+    throw new HttpError(
+      400,
+      'Confirme a verificação de segurança antes de enviar.',
+      'SECURITY_CHECK_FAILED'
+    );
+  }
+
+  const form = new URLSearchParams({
+    secret: env.TURNSTILE_SECRET_KEY,
+    response: value,
+  });
+  const ip = clientIp(request);
+  if (ip && ip !== 'local') form.set('remoteip', ip);
+
+  let data;
+  try {
+    data = await fetchJsonWithTimeout(TURNSTILE_VERIFY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    });
+  } catch (error) {
+    console.error('Falha ao verificar Turnstile:', error);
+    throw new HttpError(
+      502,
+      'Não foi possível confirmar a verificação de segurança agora. Tente novamente.',
+      'SECURITY_UPSTREAM'
+    );
+  }
+  if (!data || data.success !== true) {
+    throw new HttpError(
+      400,
+      'Não foi possível confirmar a verificação de segurança. Recarregue a página e tente novamente.',
+      'SECURITY_CHECK_FAILED'
+    );
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -860,23 +1329,182 @@ async function handlePublicServices(env) {
 }
 
 async function handleTaxiQuote(request, env) {
+  await enforceRateLimit(
+    env,
+    `agenda:taxi-quote:${clientIp(request)}`,
+    30,
+    15 * 60 * 1000,
+    'Muitas consultas de endereço. Aguarde alguns minutos e tente novamente.'
+  );
   const body = await readJsonBody(request);
   const address = cleanText(body.address, 'Endereço', { required: true, min: 5, max: 250 });
   const quote = await computeTaxiQuote(env, address);
   return json({ ok: true, quote });
 }
 
+async function handleAgendaConfig(env) {
+  const [settings, hours] = await Promise.all([
+    getAgendaGeneralSettings(env),
+    getScheduleHours(env),
+  ]);
+  return json({
+    ok: true,
+    today: localDateText(),
+    timezone: 'America/Sao_Paulo',
+    slotMinutes: settings.slotMinutes,
+    minLeadMinutes: settings.minLeadMinutes,
+    maxAdvanceDays: settings.maxAdvanceDays,
+    turnstileSiteKey: isTurnstileEnabled(env) ? env.TURNSTILE_SITE_KEY : '',
+    schedule: hours.map((hoursRow) => ({
+      weekday: hoursRow.weekday,
+      weekdayName: hoursRow.weekdayName,
+      isOpen: hoursRow.isOpen,
+      openTime: hoursRow.openTime,
+      closeTime: hoursRow.closeTime,
+      breakStart: hoursRow.breakStart,
+      breakEnd: hoursRow.breakEnd,
+    })),
+  });
+}
+
+async function handleAgendaDays(env, url) {
+  const today = localDateText();
+  const settings = await getAgendaGeneralSettings(env);
+  const fromParam = url.searchParams.get('from') || today;
+  if (!isValidDate(fromParam)) {
+    throw new HttpError(400, 'Data inválida. Use o formato YYYY-MM-DD.');
+  }
+  const maxAdvanceDate = addDays(today, settings.maxAdvanceDays);
+  const from = fromParam < today ? today : fromParam;
+  if (from > maxAdvanceDate) {
+    return json({ ok: true, today, from: fromParam, to: fromParam, days: [] });
+  }
+
+  const daysParam = Number(url.searchParams.get('days') ?? 14);
+  const count = Number.isInteger(daysParam) ? Math.min(31, Math.max(1, daysParam)) : 14;
+  let to = addDays(from, count - 1);
+  if (to > maxAdvanceDate) to = maxAdvanceDate;
+
+  const ctx = await loadAgendaDayContext(env, from, to);
+  const days = [];
+  for (let date = from; date <= to; date = addDays(date, 1)) {
+    const availability = buildDayAvailability(date, ctx);
+    days.push({
+      date,
+      weekday: availability.weekday,
+      weekdayName: availability.weekdayName,
+      isOpen: availability.isOpen,
+      available: availability.slots.length > 0,
+      slotsCount: availability.slots.length,
+      reason: availability.reason,
+      blockedReason: availability.blockedReason,
+    });
+  }
+
+  return json({ ok: true, today, from, to, days });
+}
+
+async function handleAgendaAvailability(env, url) {
+  const date = url.searchParams.get('date') || '';
+  if (!isValidDate(date)) {
+    throw new HttpError(400, 'Data inválida. Use o formato YYYY-MM-DD.');
+  }
+  const availability = await getDayAvailability(env, date);
+  return json({ ok: true, ...availability });
+}
+
+async function handleAgendaClientLookup(request, env, url) {
+  await enforceRateLimit(
+    env,
+    `agenda:lookup:${clientIp(request)}`,
+    30,
+    15 * 60 * 1000,
+    'Muitas consultas de telefone. Aguarde alguns minutos e tente novamente.'
+  );
+  const phone = parsePhone(url.searchParams.get('phone') || '', 'Telefone', { required: true });
+
+  const client = await env.DB.prepare(
+    'SELECT id, name, address, phone_display FROM clients WHERE phone_normalized = ?'
+  )
+    .bind(phone.normalized)
+    .first();
+
+  if (!client) {
+    return json({ ok: true, found: false, phone: phone.display, client: null, pets: [] });
+  }
+
+  const pets = await env.DB.prepare(
+    `SELECT id, name, species, size, breed, notes
+       FROM pets
+      WHERE client_id = ?
+      ORDER BY updated_at DESC, id DESC
+      LIMIT 12`
+  )
+    .bind(client.id)
+    .all();
+
+  return json({
+    ok: true,
+    found: true,
+    phone: client.phone_display || phone.display,
+    client: { name: client.name || '', address: client.address || '' },
+    pets: (pets.results || []).map((pet) => ({
+      id: pet.id,
+      name: pet.name,
+      species: pet.species,
+      size: pet.size,
+      breed: pet.breed || '',
+      notes: pet.notes || '',
+    })),
+  });
+}
+
+async function handleAgendaChallenge(request, env, url) {
+  assertSameOrigin(request, url);
+  await enforceRateLimit(
+    env,
+    `agenda:challenge:${clientIp(request)}`,
+    120,
+    10 * 60 * 1000,
+    'Muitas solicitações. Aguarde alguns instantes e tente novamente.'
+  );
+  const challenge = await createAgendaChallenge(env);
+  return json({ ok: true, challenge });
+}
+
 function buildBookingWhatsAppMessage(booking) {
   const lines = [
     'Olá, MS Estética Animal! Gostaria de solicitar um agendamento:',
     `• Tutor(a): ${booking.tutorName}`,
-    `• Pet: ${booking.petName} (${booking.petType}${
-      booking.petBreed ? ` | Raça: ${booking.petBreed}` : ''
-    })`,
-    `• Serviço: ${booking.serviceName}`,
-    `• Dia/Turno preferido: ${booking.preferredPeriod || 'A combinar'}`,
-    `• Observações: ${booking.notes || 'Nenhuma'}`,
   ];
+  if (booking.phone) lines.push(`• Telefone: ${booking.phone}`);
+
+  const speciesLabel = SPECIES_LABELS[booking.species || booking.petSpecies];
+  const sizeLabel = SIZE_LABELS[booking.size || booking.petSize];
+  const petDetails = [
+    speciesLabel || booking.petType,
+    sizeLabel ? `Porte ${sizeLabel}` : '',
+    booking.petBreed ? `Raça: ${booking.petBreed}` : '',
+  ]
+    .filter(Boolean)
+    .join(' • ');
+  lines.push(`• Pet: ${booking.petName}${petDetails ? ` (${petDetails})` : ''}`);
+
+  const services = Array.isArray(booking.services) ? booking.services : [];
+  if (services.length > 1) {
+    lines.push(`• Serviços: ${services.map((service) => service.name).join(' + ')}`);
+  } else {
+    lines.push(`• Serviço: ${booking.serviceName || (services[0] && services[0].name) || ''}`);
+  }
+
+  if (booking.bookingDate && booking.bookingTime) {
+    lines.push(
+      `• Data/horário: ${formatDateBR(booking.bookingDate)} às ${booking.bookingTime}`
+    );
+  } else {
+    lines.push(`• Dia/Turno preferido: ${booking.preferredPeriod || 'A combinar'}`);
+  }
+  lines.push(`• Observações: ${booking.notes || 'Nenhuma'}`);
 
   if (booking.quote) {
     const quote = booking.quote;
@@ -901,8 +1529,450 @@ function buildBookingWhatsAppMessage(booking) {
   return lines.join('\n');
 }
 
-async function handleCreateBooking(request, env) {
+async function validateAntiBotSubmission(request, env, body) {
+  if (typeof body.website === 'string' && body.website.trim()) {
+    throw new HttpError(
+      400,
+      'Não foi possível concluir o envio. Tente novamente.',
+      'INVALID_SUBMISSION'
+    );
+  }
+  await verifyAgendaChallenge(env, body.challengeId, body.challengeAnswer);
+  await verifyTurnstile(env, request, body.turnstileToken);
+}
+
+async function handleCreateAgendaBooking(request, env, url) {
+  assertSameOrigin(request, url);
+  const ip = clientIp(request);
+  await enforceRateLimit(
+    env,
+    `agenda:booking:ip:${ip}`,
+    12,
+    15 * 60 * 1000,
+    'Muitas tentativas de agendamento. Aguarde alguns minutos e tente novamente.'
+  );
+
   const body = await readJsonBody(request);
+  await validateAntiBotSubmission(request, env, body);
+
+  const tutorName = cleanText(body.tutorName, 'Seu nome', { required: true, min: 2, max: 120 });
+  const phone = parsePhone(body.phone, 'Telefone', { required: true });
+  const petName = cleanText(body.petName, 'Nome do pet', { required: true, min: 1, max: 80 });
+  const species = cleanText(body.species, 'Espécie', { required: true, max: 10 }).toLowerCase();
+  if (!SPECIES_LABELS[species]) {
+    throw new HttpError(400, 'Selecione a espécie do pet (cão ou gato).');
+  }
+  const size = cleanText(body.size, 'Porte', { required: true, max: 2 }).toUpperCase();
+  if (!SIZE_LABELS[size]) {
+    throw new HttpError(400, 'Selecione o porte do pet (P, M ou G).');
+  }
+  const petBreed = cleanText(body.petBreed, 'Raça', { max: 80 });
+  const notes = cleanText(body.notes, 'Observações', { max: 1000 });
+  const date = cleanText(body.date, 'Data', { required: true, max: 10 });
+  const time = cleanText(body.time, 'Horário', { required: true, max: 5 });
+  if (!isValidDate(date)) throw new HttpError(400, 'Data inválida.');
+  if (!isValidTime(time)) throw new HttpError(400, 'Horário inválido.');
+
+  const rawIds = Array.isArray(body.serviceIds) ? body.serviceIds : [];
+  if (!rawIds.length) throw new HttpError(400, 'Selecione ao menos um serviço.');
+  if (rawIds.length > 8) throw new HttpError(400, 'Selecione no máximo 8 serviços.');
+  const serviceIds = [];
+  for (const rawId of rawIds) {
+    const id = Number(rawId);
+    if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, 'Serviço inválido.');
+    if (!serviceIds.includes(id)) serviceIds.push(id);
+  }
+  if (!serviceIds.length) throw new HttpError(400, 'Selecione ao menos um serviço.');
+
+  const serviceRows = await env.DB.prepare(
+    'SELECT * FROM services WHERE active = 1 AND id IN (SELECT value FROM json_each(?))'
+  )
+    .bind(JSON.stringify(serviceIds))
+    .all();
+  const serviceById = new Map(
+    (serviceRows.results || []).map((row) => [row.id, rowToService(row, false)])
+  );
+  if (serviceIds.some((id) => !serviceById.has(id))) {
+    throw new HttpError(
+      400,
+      'Um dos serviços selecionados não está disponível. Atualize a página e tente novamente.'
+    );
+  }
+  const services = serviceIds.map((id) => serviceById.get(id));
+  const hasTaxi = services.some((service) => service.isTaxi);
+  let address = '';
+  if (hasTaxi) {
+    address = cleanText(body.address, 'Endereço para o Táxi Pet', {
+      required: true,
+      min: 5,
+      max: 250,
+    });
+  }
+
+  await enforceRateLimit(
+    env,
+    `agenda:booking:phone:${phone.normalized}`,
+    6,
+    60 * 60 * 1000,
+    'Este telefone já fez várias solicitações recentemente. Aguarde um pouco ou fale com a equipe pelo WhatsApp.'
+  );
+
+  const availability = await getDayAvailability(env, date);
+  if (!availability.isOpen || !availability.slots.some((slot) => slot.time === time)) {
+    throw new HttpError(
+      409,
+      'O horário escolhido não está mais disponível. Atualize os horários e escolha outro.',
+      'SLOT_UNAVAILABLE'
+    );
+  }
+
+  let quote = null;
+  if (hasTaxi) quote = await computeTaxiQuote(env, address);
+
+  const now = nowIso();
+  const petType = `${SPECIES_LABELS[species]} — ${SIZE_LABELS[size]}`;
+  const serviceName = services.map((service) => service.name).join(' + ');
+  const capacity = availability.capacity;
+  const insert = await env.DB.prepare(
+    `INSERT INTO bookings
+       (tutor_name, pet_name, pet_type, service_id, service_name, preferred_period, pet_breed, notes,
+        address, distance_km, billed_distance_km, duration_min, estimated_price_cents, quote_json,
+        status, created_at, updated_at,
+        phone, phone_normalized, pet_species, pet_size, booking_date, booking_time, source)
+     SELECT ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, 'novo', ?, ?, ?, ?, ?, ?, ?, ?, 'agenda'
+      WHERE (SELECT COUNT(*) FROM bookings
+              WHERE booking_date = ? AND booking_time = ?
+                AND status IN ('novo', 'em_andamento', 'concluido')) < ?`
+  )
+    .bind(
+      tutorName,
+      petName,
+      petType,
+      services[0].id,
+      serviceName,
+      petBreed,
+      notes,
+      address,
+      quote ? quote.distanceKm : null,
+      quote ? quote.billedDistanceKm : null,
+      quote ? quote.durationMin : null,
+      quote ? quote.estimatedPriceCents : null,
+      quote ? JSON.stringify(quote) : null,
+      now,
+      now,
+      phone.display,
+      phone.normalized,
+      species,
+      size,
+      date,
+      time,
+      date,
+      time,
+      capacity
+    )
+    .run();
+
+  if (!insert.meta || !insert.meta.changes) {
+    throw new HttpError(
+      409,
+      'Este horário acabou de ser preenchido. Escolha outro horário.',
+      'SLOT_UNAVAILABLE'
+    );
+  }
+  const id = Number(insert.meta.last_row_id);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new Error('Não foi possível registrar o agendamento.');
+  }
+
+  const ruleRows = await env.DB.prepare(
+    'SELECT * FROM service_roles WHERE service_id IN (SELECT value FROM json_each(?))'
+  )
+    .bind(JSON.stringify(serviceIds))
+    .all();
+  const recordedRules = mergeRulesByRole(ruleRows.results || []);
+
+  try {
+    await env.DB.batch([
+      ...services.map((service, index) =>
+        env.DB.prepare(
+          `INSERT INTO booking_services
+             (booking_id, service_id, service_name, category_label, price_label, position)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        ).bind(
+          id,
+          service.id,
+          service.name,
+          service.categoryLabel || '',
+          service.priceLabel || '',
+          index + 1
+        )
+      ),
+      ...recordedRules.map((rule) =>
+        env.DB.prepare(
+          `INSERT INTO booking_roles (booking_id, role, commission_type, commission_value)
+           VALUES (?, ?, ?, ?)`
+        ).bind(id, rule.role, rule.commissionType, rule.commissionValue)
+      ),
+    ]);
+  } catch (error) {
+    // Não deixa a vaga ocupada por um agendamento incompleto.
+    await env.DB.prepare('DELETE FROM bookings WHERE id = ?').bind(id).run();
+    throw error;
+  }
+
+  try {
+    await env.DB.prepare(
+      `INSERT INTO clients (phone_normalized, phone_display, name, address, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(phone_normalized) DO UPDATE SET
+         phone_display = excluded.phone_display,
+         name = excluded.name,
+         address = CASE WHEN excluded.address != '' THEN excluded.address ELSE clients.address END,
+         updated_at = excluded.updated_at`
+    )
+      .bind(phone.normalized, phone.display, tutorName, address, now, now)
+      .run();
+
+    const client = await env.DB.prepare('SELECT id FROM clients WHERE phone_normalized = ?')
+      .bind(phone.normalized)
+      .first();
+    if (client) {
+      const existingPet = await env.DB.prepare(
+        'SELECT id FROM pets WHERE client_id = ? AND name = ? COLLATE NOCASE ORDER BY id DESC LIMIT 1'
+      )
+        .bind(client.id, petName)
+        .first();
+      if (existingPet) {
+        await env.DB.prepare(
+          `UPDATE pets
+              SET name = ?, species = ?, size = ?, breed = ?, notes = ?, updated_at = ?
+            WHERE id = ?`
+        )
+          .bind(petName, species, size, petBreed, notes, now, existingPet.id)
+          .run();
+      } else {
+        await env.DB.prepare(
+          `INSERT INTO pets (client_id, name, species, size, breed, notes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(client.id, petName, species, size, petBreed, notes, now, now)
+          .run();
+      }
+    }
+  } catch (error) {
+    // O agendamento já foi salvo; o cadastro para autopreenchimento será
+    // atualizado na próxima solicitação.
+    console.error('Falha ao atualizar cadastro do cliente:', error);
+  }
+
+  const booking = {
+    id,
+    tutorName,
+    phone: phone.display,
+    petName,
+    petType,
+    species,
+    size,
+    petBreed,
+    notes,
+    serviceId: services[0].id,
+    serviceName,
+    services: services.map((service) => ({
+      id: service.id,
+      name: service.name,
+      categoryLabel: service.categoryLabel,
+      priceLabel: service.priceLabel,
+      isTaxi: Boolean(service.isTaxi),
+    })),
+    preferredPeriod: '',
+    address,
+    quote,
+    status: 'novo',
+    source: 'agenda',
+    bookingDate: date,
+    bookingTime: time,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return json(
+    {
+      ok: true,
+      booking,
+      whatsappMessage: buildBookingWhatsAppMessage(booking),
+    },
+    201
+  );
+}
+
+async function handleAdminSchedule(request, env, url) {
+  const method = request.method.toUpperCase();
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+
+  if (path === '/api/admin/schedule' && method === 'GET') {
+    const [settings, hours, blockedDates] = await Promise.all([
+      getAgendaGeneralSettings(env),
+      getScheduleHours(env),
+      getBlockedDates(env),
+    ]);
+    return json({ ok: true, settings, hours, blockedDates });
+  }
+
+  if (path === '/api/admin/schedule' && method === 'PUT') {
+    assertSameOrigin(request, url);
+    const body = await readJsonBody(request);
+    const slotMinutes = parseNumber(body.slotMinutes, 'Duração de cada horário', {
+      min: 15,
+      max: 240,
+    });
+    const minLeadMinutes = parseNumber(body.minLeadMinutes, 'Antecedência mínima', {
+      min: 0,
+      max: 10080,
+    });
+    const maxAdvanceDays = parseNumber(body.maxAdvanceDays, 'Antecedência máxima', {
+      min: 1,
+      max: 365,
+    });
+    if (!Number.isInteger(slotMinutes) || !Number.isInteger(minLeadMinutes) || !Number.isInteger(maxAdvanceDays)) {
+      throw new HttpError(400, 'Use números inteiros nas configurações da agenda.');
+    }
+
+    const rawHours = Array.isArray(body.hours) ? body.hours : null;
+    if (!rawHours || rawHours.length !== 7) {
+      throw new HttpError(400, 'Informe os horários dos 7 dias da semana.');
+    }
+    const hoursByWeekday = new Map();
+    for (const item of rawHours) {
+      const weekday = Number(item && item.weekday);
+      if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6 || hoursByWeekday.has(weekday)) {
+        throw new HttpError(400, 'Dia da semana inválido nos horários de atendimento.');
+      }
+      const isOpen = Boolean(item.isOpen);
+      const openTime = String(item.openTime ?? '').trim();
+      const closeTime = String(item.closeTime ?? '').trim();
+      const breakStart = String(item.breakStart ?? '').trim();
+      const breakEnd = String(item.breakEnd ?? '').trim();
+      if (!isValidTime(openTime) || !isValidTime(closeTime)) {
+        throw new HttpError(400, `Horário de abertura/fechamento inválido em ${WEEKDAY_NAMES[weekday]}.`);
+      }
+      const open = timeToMinutes(openTime);
+      const close = timeToMinutes(closeTime);
+      if (close <= open) {
+        throw new HttpError(400, `O fechamento deve ser depois da abertura em ${WEEKDAY_NAMES[weekday]}.`);
+      }
+      if ((breakStart || breakEnd) && (!isValidTime(breakStart) || !isValidTime(breakEnd))) {
+        throw new HttpError(400, `Pausa inválida em ${WEEKDAY_NAMES[weekday]}. Informe início e fim ou deixe em branco.`);
+      }
+      if (breakStart && breakEnd) {
+        const breakStartMin = timeToMinutes(breakStart);
+        const breakEndMin = timeToMinutes(breakEnd);
+        if (breakEndMin <= breakStartMin || breakStartMin < open || breakEndMin > close) {
+          throw new HttpError(400, `A pausa precisa ficar dentro do horário de atendimento em ${WEEKDAY_NAMES[weekday]}.`);
+        }
+      }
+      const capacity = parseNumber(item.capacity, `Capacidade de ${WEEKDAY_NAMES[weekday]}`, {
+        min: 1,
+        max: 50,
+      });
+      if (!Number.isInteger(capacity)) {
+        throw new HttpError(400, `Use um número inteiro de atendimentos por horário em ${WEEKDAY_NAMES[weekday]}.`);
+      }
+      hoursByWeekday.set(weekday, {
+        weekday,
+        isOpen,
+        openTime,
+        closeTime,
+        breakStart,
+        breakEnd,
+        capacity,
+      });
+    }
+
+    const now = nowIso();
+    const settingsEntries = [
+      ['agenda_slot_minutes', String(slotMinutes)],
+      ['agenda_min_lead_minutes', String(minLeadMinutes)],
+      ['agenda_max_advance_days', String(maxAdvanceDays)],
+    ];
+    await env.DB.batch([
+      ...settingsEntries.map(([key, value]) =>
+        env.DB.prepare(
+          `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+        ).bind(key, value, now)
+      ),
+      ...Array.from({ length: 7 }, (_, weekday) => {
+        const item = hoursByWeekday.get(weekday);
+        return env.DB.prepare(
+          `INSERT INTO schedule_hours
+             (weekday, is_open, open_time, close_time, break_start, break_end, capacity)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(weekday) DO UPDATE SET
+             is_open = excluded.is_open,
+             open_time = excluded.open_time,
+             close_time = excluded.close_time,
+             break_start = excluded.break_start,
+             break_end = excluded.break_end,
+             capacity = excluded.capacity`
+        ).bind(
+          item.weekday,
+          item.isOpen ? 1 : 0,
+          item.openTime,
+          item.closeTime,
+          item.breakStart,
+          item.breakEnd,
+          item.capacity
+        );
+      }),
+    ]);
+
+    const [settings, hours, blockedDates] = await Promise.all([
+      getAgendaGeneralSettings(env),
+      getScheduleHours(env),
+      getBlockedDates(env),
+    ]);
+    return json({ ok: true, settings, hours, blockedDates });
+  }
+
+  if (path === '/api/admin/schedule/blocked' && method === 'POST') {
+    assertSameOrigin(request, url);
+    const body = await readJsonBody(request);
+    const date = cleanText(body.date, 'Data bloqueada', { required: true, max: 10 });
+    if (!isValidDate(date)) throw new HttpError(400, 'Data inválida. Use o formato YYYY-MM-DD.');
+    const reason = cleanText(body.reason, 'Motivo do bloqueio', { max: 200 });
+    await env.DB.prepare(
+      `INSERT INTO schedule_blocked_dates (date, reason) VALUES (?, ?)
+       ON CONFLICT(date) DO UPDATE SET reason = excluded.reason`
+    )
+      .bind(date, reason)
+      .run();
+    return json({ ok: true, blockedDates: await getBlockedDates(env) }, 201);
+  }
+
+  const blockedMatch = path.match(/^\/api\/admin\/schedule\/blocked\/(\d{4}-\d{2}-\d{2})$/);
+  if (blockedMatch && method === 'DELETE') {
+    assertSameOrigin(request, url);
+    const date = blockedMatch[1];
+    if (!isValidDate(date)) throw new HttpError(400, 'Data inválida.');
+    await env.DB.prepare('DELETE FROM schedule_blocked_dates WHERE date = ?').bind(date).run();
+    return json({ ok: true, blockedDates: await getBlockedDates(env) });
+  }
+
+  throw new HttpError(404, 'Rota não encontrada.', 'NOT_FOUND');
+}
+
+async function handleCreateBooking(request, env, url) {
+  assertSameOrigin(request, url);
+  const ip = clientIp(request);
+  await enforceRateLimit(
+    env,
+    `agenda:booking:ip:${ip}`,
+    12,
+    15 * 60 * 1000,
+    'Muitas tentativas de agendamento. Aguarde alguns minutos e tente novamente.'
+  );
+  const body = await readJsonBody(request);
+  await validateAntiBotSubmission(request, env, body);
 
   const tutorName = cleanText(body.tutorName, 'Seu nome', { required: true, min: 2, max: 120 });
   const petName = cleanText(body.petName, 'Nome do pet', { required: true, min: 1, max: 80 });
@@ -910,6 +1980,7 @@ async function handleCreateBooking(request, env) {
   const preferredPeriod = cleanText(body.preferredPeriod, 'Dia / turno preferido', { max: 120 });
   const petBreed = cleanText(body.petBreed, 'Raça', { max: 80 });
   const notes = cleanText(body.notes, 'Observações', { max: 1000 });
+  const phone = parsePhone(body.phone, 'Telefone');
 
   const serviceId = Number(body.serviceId);
   if (!Number.isInteger(serviceId) || serviceId <= 0) {
@@ -935,14 +2006,24 @@ async function handleCreateBooking(request, env) {
     quote = await computeTaxiQuote(env, address);
   }
 
+  if (phone) {
+    await enforceRateLimit(
+      env,
+      `agenda:booking:phone:${phone.normalized}`,
+      6,
+      60 * 60 * 1000,
+      'Este telefone já fez várias solicitações recentemente. Aguarde um pouco ou fale com a equipe pelo WhatsApp.'
+    );
+  }
+
   const now = nowIso();
   const [result] = await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO bookings
          (tutor_name, pet_name, pet_type, service_id, service_name, preferred_period, pet_breed, notes,
           address, distance_km, billed_distance_km, duration_min, estimated_price_cents, quote_json,
-          status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          status, created_at, updated_at, phone, phone_normalized, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       tutorName,
       petName,
@@ -960,8 +2041,18 @@ async function handleCreateBooking(request, env) {
       quote ? JSON.stringify(quote) : null,
       'novo',
       now,
-      now
+      now,
+      phone ? phone.display : '',
+      phone ? phone.normalized : '',
+      'site'
     ),
+    env.DB.prepare(
+      `INSERT INTO booking_services
+         (booking_id, service_id, service_name, category_label, price_label, position)
+       SELECT (SELECT MAX(id) FROM bookings), id, name, category_label, price_label, 1
+         FROM services
+        WHERE id = ?`
+    ).bind(service.id),
     env.DB.prepare(
       `INSERT INTO booking_roles (booking_id, role, commission_type, commission_value)
        SELECT (SELECT MAX(id) FROM bookings), role, commission_type, commission_value
@@ -978,16 +2069,27 @@ async function handleCreateBooking(request, env) {
   const booking = {
     id,
     tutorName,
+    phone: phone ? phone.display : '',
     petName,
     petType,
     serviceId: service.id,
     serviceName: service.name,
+    services: [
+      {
+        id: service.id,
+        name: service.name,
+        categoryLabel: service.categoryLabel,
+        priceLabel: service.priceLabel,
+        isTaxi: Boolean(service.isTaxi),
+      },
+    ],
     preferredPeriod,
     petBreed,
     notes,
     address,
     quote,
     status: 'novo',
+    source: 'site',
     createdAt: now,
     updatedAt: now,
   };
@@ -1434,7 +2536,7 @@ const BOOKING_SELECT = `SELECT b.*, s.price_label AS service_price_label
 async function rowsToBookings(env, rows) {
   // json_each recebe a lista em um único parâmetro: o D1 aceita no máximo 100 por consulta.
   const ids = JSON.stringify(rows.map((row) => row.id));
-  const [recorded, collaborators, current] = await env.DB.batch([
+  const [recorded, collaborators, current, services] = await env.DB.batch([
     env.DB.prepare(
       'SELECT * FROM booking_roles WHERE booking_id IN (SELECT value FROM json_each(?))'
     ).bind(ids),
@@ -1446,15 +2548,34 @@ async function rowsToBookings(env, rows) {
         ORDER BY c.id`
     ).bind(ids),
     env.DB.prepare('SELECT * FROM service_roles'),
+    env.DB.prepare(
+      `SELECT booking_id, service_id, service_name, category_label, price_label, position
+         FROM booking_services
+        WHERE booking_id IN (SELECT value FROM json_each(?))
+        ORDER BY booking_id, position, id`
+    ).bind(ids),
   ]);
   const recordedByBooking = Map.groupBy(recorded.results, (row) => row.booking_id);
   const collaboratorsByBooking = Map.groupBy(collaborators.results, (row) => row.booking_id);
+  const servicesByBooking = Map.groupBy(services.results, (row) => row.booking_id);
   const currentByService = Map.groupBy(current.results, (row) => row.service_id);
 
-  return rows.map((row) =>
-    rowToBooking(row, {
+  return rows.map((row) => {
+    const bookingServices = (servicesByBooking.get(row.id) || []).map((item) => ({
+      id: item.service_id,
+      name: item.service_name,
+      categoryLabel: item.category_label || '',
+      priceLabel: item.price_label || '',
+    }));
+    const serviceIds = bookingServices.length
+      ? [...new Set(bookingServices.map((item) => item.id).filter(Boolean))]
+      : row.service_id
+      ? [row.service_id]
+      : [];
+    return rowToBooking(row, {
       recordedRules: rowsToRules(recordedByBooking.get(row.id)),
-      currentRules: rowsToRules(currentByService.get(row.service_id)),
+      currentRules: mergeCurrentRulesForServices(currentByService, serviceIds),
+      services: bookingServices,
       collaborators: (collaboratorsByBooking.get(row.id) || []).map((item) => ({
         id: item.id,
         name: item.name,
@@ -1462,8 +2583,8 @@ async function rowsToBookings(env, rows) {
         role: item.role,
         amountCents: item.amount_cents,
       })),
-    })
-  );
+    });
+  });
 }
 
 async function getBooking(env, id) {
@@ -1472,7 +2593,10 @@ async function getBooking(env, id) {
   return (await rowsToBookings(env, [row]))[0];
 }
 
-function rowToBooking(row, { recordedRules, currentRules, collaborators }) {
+function rowToBooking(
+  row,
+  { recordedRules, currentRules, collaborators, services = [] }
+) {
   let quote = null;
   if (row.quote_json) {
     try {
@@ -1495,13 +2619,29 @@ function rowToBooking(row, { recordedRules, currentRules, collaborators }) {
       }))
     : computeAssignments(row.price_cents ?? 0, rules, collaboratorsByRole);
 
+  const bookingServices = services.length
+    ? services
+    : [
+        {
+          id: row.service_id,
+          name: row.service_name,
+          categoryLabel: '',
+          priceLabel: row.service_price_label || '',
+        },
+      ];
+
   return {
     id: row.id,
     tutorName: row.tutor_name,
+    phone: row.phone || '',
+    phoneNormalized: row.phone_normalized || '',
     petName: row.pet_name,
     petType: row.pet_type,
+    petSpecies: row.pet_species || '',
+    petSize: row.pet_size || '',
     serviceId: row.service_id,
     serviceName: row.service_name,
+    services: bookingServices,
     preferredPeriod: row.preferred_period,
     petBreed: row.pet_breed,
     notes: row.notes,
@@ -1516,6 +2656,9 @@ function rowToBooking(row, { recordedRules, currentRules, collaborators }) {
     assignments,
     quote,
     status: row.status,
+    source: row.source || 'site',
+    bookingDate: row.booking_date || '',
+    bookingTime: row.booking_time || '',
     completedAt: row.completed_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -1740,7 +2883,27 @@ async function handleApi(request, env, url) {
     // Rotas públicas
     if (path === '/api/services' && method === 'GET') return await handlePublicServices(env);
     if (path === '/api/taxi/quote' && method === 'POST') return await handleTaxiQuote(request, env);
-    if (path === '/api/bookings' && method === 'POST') return await handleCreateBooking(request, env);
+    if (path === '/api/bookings' && method === 'POST') {
+      return await handleCreateBooking(request, env, url);
+    }
+    if (path === '/api/agenda/config' && method === 'GET') {
+      return await handleAgendaConfig(env);
+    }
+    if (path === '/api/agenda/days' && method === 'GET') {
+      return await handleAgendaDays(env, url);
+    }
+    if (path === '/api/agenda/availability' && method === 'GET') {
+      return await handleAgendaAvailability(env, url);
+    }
+    if (path === '/api/agenda/client' && method === 'GET') {
+      return await handleAgendaClientLookup(request, env, url);
+    }
+    if (path === '/api/agenda/challenge' && method === 'POST') {
+      return await handleAgendaChallenge(request, env, url);
+    }
+    if (path === '/api/agenda/bookings' && method === 'POST') {
+      return await handleCreateAgendaBooking(request, env, url);
+    }
 
     // Autenticação administrativa
     if (path === '/api/admin/login' && method === 'POST') {
@@ -1773,6 +2936,9 @@ async function handleApi(request, env, url) {
       }
       if (path === '/api/admin/taxi-settings') {
         return await handleAdminTaxiSettings(request, env, url);
+      }
+      if (path.startsWith('/api/admin/schedule')) {
+        return await handleAdminSchedule(request, env, url);
       }
       if (path.startsWith('/api/admin/bookings')) {
         return await handleAdminBookings(request, env, url);

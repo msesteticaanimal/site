@@ -98,6 +98,7 @@
         <button type="button" class="admin-tab active" data-admin-tab="services">Serviços</button>
         <button type="button" class="admin-tab" data-admin-tab="collaborators">Equipe</button>
         <button type="button" class="admin-tab" data-admin-tab="bookings">Solicitações</button>
+        <button type="button" class="admin-tab" data-admin-tab="schedule">Agenda</button>
         <button type="button" class="admin-tab" data-admin-tab="finance">Financeiro</button>
         <button type="button" class="admin-tab" data-admin-tab="taxi">Táxi Pet</button>
       </nav>
@@ -230,13 +231,90 @@
         </form>
       </section>
 
+      <!-- Agenda online -->
+      <section class="admin-panel" id="panel-schedule" hidden>
+        <div class="admin-panel-head">
+          <div>
+            <h2>Agenda online</h2>
+            <p class="admin-muted">
+              Horário de funcionamento, duração dos horários, capacidade de atendimento e datas
+              bloqueadas. As alterações valem para novos agendamentos imediatamente.
+            </p>
+          </div>
+          <a href="/agenda" class="btn-admin btn-admin-outline btn-admin-sm" target="_blank" rel="noopener">
+            Abrir agenda pública
+          </a>
+        </div>
+
+        <p class="admin-alert admin-alert-error" id="schedule-alert" role="alert" hidden></p>
+
+        <form class="admin-form" id="schedule-form">
+          <div class="admin-form-grid">
+            <div class="admin-field">
+              <label for="schedule-slot-minutes">Duração de cada horário (minutos)</label>
+              <input type="number" id="schedule-slot-minutes" min="15" max="240" step="15" required />
+              <small class="admin-hint">Ex.: 60 gera horários às 09:00, 10:00, 11:00...</small>
+            </div>
+            <div class="admin-field">
+              <label for="schedule-min-lead">Antecedência mínima (minutos)</label>
+              <input type="number" id="schedule-min-lead" min="0" max="10080" step="5" required />
+              <small class="admin-hint">Tempo mínimo entre o envio e o início do atendimento.</small>
+            </div>
+            <div class="admin-field">
+              <label for="schedule-max-advance">Antecedência máxima (dias)</label>
+              <input type="number" id="schedule-max-advance" min="1" max="365" step="1" required />
+              <small class="admin-hint">Quantos dias à frente o cliente pode agendar.</small>
+            </div>
+          </div>
+
+          <fieldset class="admin-field admin-fieldset">
+            <legend>Horário de funcionamento por dia da semana</legend>
+            <div class="schedule-hours-list" id="schedule-hours-list"></div>
+            <small class="admin-hint">
+              A pausa é opcional (deixe os dois campos vazios para não ter pausa). A capacidade é o
+              número de pets que podem iniciar atendimento no mesmo horário.
+            </small>
+          </fieldset>
+
+          <p class="admin-alert admin-alert-error" id="schedule-form-error" role="alert" hidden></p>
+
+          <div class="admin-form-actions">
+            <button type="submit" class="btn-admin btn-admin-gold" id="schedule-save-btn">Salvar agenda</button>
+          </div>
+        </form>
+
+        <div class="schedule-blocked-section">
+          <h3>Datas bloqueadas</h3>
+          <p class="admin-muted">
+            Ao bloquear uma data, ela deixa de aparecer como disponível para novos agendamentos.
+            Solicitações já registradas na data continuam visíveis no painel.
+          </p>
+
+          <form class="schedule-blocked-form" id="schedule-blocked-form">
+            <div class="admin-field">
+              <label for="blocked-date">Data *</label>
+              <input type="date" id="blocked-date" required />
+            </div>
+            <div class="admin-field">
+              <label for="blocked-reason">Motivo (opcional)</label>
+              <input type="text" id="blocked-reason" maxlength="200" placeholder="Ex.: Feriado, folga da equipe" />
+            </div>
+            <button type="submit" class="btn-admin btn-admin-outline" id="blocked-submit">Bloquear data</button>
+          </form>
+
+          <p class="admin-alert admin-alert-error" id="blocked-error" role="alert" hidden></p>
+          <div class="blocked-list" id="blocked-list"></div>
+        </div>
+      </section>
+
       <!-- Solicitações -->
       <section class="admin-panel" id="panel-bookings" hidden>
         <div class="admin-panel-head">
           <div>
             <h2>Solicitações de agendamento</h2>
             <p class="admin-muted">
-              Pedidos enviados pelo formulário do site. A conversa final acontece pelo WhatsApp.
+              Pedidos recebidos pela agenda online e pelo formulário do site. A conversa final
+              acontece pelo WhatsApp.
             </p>
           </div>
           <button type="button" class="btn-admin btn-admin-outline" id="refresh-bookings-btn">Atualizar</button>

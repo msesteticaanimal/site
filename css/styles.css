@@ -788,6 +788,38 @@ textarea {
    Seção 7: Agendamento Rápido e Contato (Obsidiana)
    ========================================================================== */
 
+.agenda-cta-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 26px;
+  padding: 20px 22px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-bronze-dark);
+  background: linear-gradient(135deg, rgba(200, 149, 78, 0.16), rgba(20, 15, 11, 0.9));
+}
+
+.agenda-cta-banner div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 680px;
+}
+
+.agenda-cta-banner strong {
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  color: var(--color-gold-champagne);
+}
+
+.agenda-cta-banner span {
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--color-sand-muted);
+}
+
 .contact-grid {
   display: grid;
   grid-template-columns: 0.95fr 1.05fr;
