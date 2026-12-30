@@ -46,7 +46,7 @@
         <span class="admin-eyebrow">Área restrita</span>
         <h1>Painel Administrativo</h1>
         <p class="admin-muted">
-          Entre para cadastrar serviços, configurar o Táxi Pet e acompanhar as solicitações de agendamento.
+          Entre para gerenciar serviços, equipe, solicitações de agendamento, repasses e o Táxi Pet.
         </p>
 
         <form class="admin-form" id="login-form">
@@ -96,8 +96,10 @@
     <section class="admin-view" id="view-dashboard" hidden>
       <nav class="admin-tabs" aria-label="Seções do painel administrativo">
         <button type="button" class="admin-tab active" data-admin-tab="services">Serviços</button>
-        <button type="button" class="admin-tab" data-admin-tab="taxi">Táxi Pet</button>
+        <button type="button" class="admin-tab" data-admin-tab="collaborators">Equipe</button>
         <button type="button" class="admin-tab" data-admin-tab="bookings">Solicitações</button>
+        <button type="button" class="admin-tab" data-admin-tab="finance">Financeiro</button>
+        <button type="button" class="admin-tab" data-admin-tab="taxi">Táxi Pet</button>
       </nav>
 
       <!-- Serviços -->
@@ -113,6 +115,61 @@
         </div>
         <p class="admin-alert admin-alert-error" id="services-alert" role="alert" hidden></p>
         <div class="admin-list" id="services-list"></div>
+      </section>
+
+      <!-- Equipe -->
+      <section class="admin-panel" id="panel-collaborators" hidden>
+        <div class="admin-panel-head">
+          <div>
+            <h2>Equipe</h2>
+            <p class="admin-muted">
+              Uma pessoa pode ter várias funções. Ao desativar alguém, o histórico é preservado.
+            </p>
+          </div>
+          <button type="button" class="btn-admin btn-admin-gold" id="new-collaborator-btn">+ Novo colaborador</button>
+        </div>
+        <p class="admin-alert admin-alert-error" id="collaborators-alert" role="alert" hidden></p>
+        <div class="admin-list" id="collaborators-list"></div>
+      </section>
+
+      <!-- Financeiro -->
+      <section class="admin-panel" id="panel-finance" hidden>
+        <div class="admin-panel-head">
+          <div>
+            <h2>Financeiro</h2>
+            <p class="admin-muted">
+              Receita e repasses dos atendimentos concluídos, pela data em que foram marcados como
+              “Concluído”.
+            </p>
+          </div>
+          <button type="button" class="btn-admin btn-admin-outline" id="refresh-finance-btn">Atualizar</button>
+        </div>
+
+        <div class="finance-controls">
+          <div class="admin-field">
+            <label for="finance-period">Período</label>
+            <select id="finance-period">
+              <option value="today">Hoje</option>
+              <option value="week">Esta semana</option>
+              <option value="month">Este mês</option>
+              <option value="custom">Personalizado</option>
+            </select>
+          </div>
+          <form class="finance-controls" id="finance-custom-form" hidden>
+            <div class="admin-field">
+              <label for="finance-from">Data inicial</label>
+              <input type="date" id="finance-from" required />
+            </div>
+            <div class="admin-field">
+              <label for="finance-to">Data final</label>
+              <input type="date" id="finance-to" required />
+            </div>
+            <button type="submit" class="btn-admin btn-admin-outline">Aplicar</button>
+          </form>
+        </div>
+
+        <p class="admin-alert admin-alert-error" id="finance-alert" role="alert" hidden></p>
+        <div class="finance-content" id="finance-content"></div>
       </section>
 
       <!-- Táxi Pet -->
@@ -244,6 +301,38 @@
             <input type="number" id="service-sort-order" step="1" min="-9999" max="9999" value="0" />
           </div>
 
+          <fieldset class="admin-field admin-field-full admin-fieldset">
+            <legend>Quem executa e repasse de cada função *</legend>
+            <div class="service-role-row" data-service-role="banhista">
+              <label class="admin-checkbox"><input type="checkbox" /><span>Banhista</span></label>
+              <select aria-label="Tipo de repasse do banhista">
+                <option value="percent">Percentual</option>
+                <option value="fixed">Valor fixo</option>
+              </select>
+              <input type="text" inputmode="decimal" aria-label="Repasse do banhista" />
+            </div>
+            <div class="service-role-row" data-service-role="tosador">
+              <label class="admin-checkbox"><input type="checkbox" /><span>Tosador</span></label>
+              <select aria-label="Tipo de repasse do tosador">
+                <option value="percent">Percentual</option>
+                <option value="fixed">Valor fixo</option>
+              </select>
+              <input type="text" inputmode="decimal" aria-label="Repasse do tosador" />
+            </div>
+            <div class="service-role-row" data-service-role="motorista">
+              <label class="admin-checkbox"><input type="checkbox" /><span>Motorista (Táxi Pet)</span></label>
+              <select aria-label="Tipo de repasse do motorista">
+                <option value="percent">Percentual</option>
+                <option value="fixed">Valor fixo</option>
+              </select>
+              <input type="text" inputmode="decimal" aria-label="Repasse do motorista" />
+            </div>
+            <small class="admin-hint">
+              Marque mais de uma função quando o serviço é dividido, como banho e tosa. O repasse é
+              calculado sobre o valor final do atendimento e não aparece no site.
+            </small>
+          </fieldset>
+
           <div class="admin-field admin-field-full">
             <div class="admin-check-row">
               <label class="admin-checkbox"><input type="checkbox" id="service-active" checked /><span>Ativo (visível no site)</span></label>
@@ -258,6 +347,83 @@
         <div class="admin-form-actions">
           <button type="submit" class="btn-admin btn-admin-gold" id="service-save-btn">Salvar serviço</button>
           <button type="button" class="btn-admin btn-admin-ghost" id="service-modal-cancel">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: colaborador -->
+  <div class="admin-modal-backdrop" id="collaborator-modal" hidden>
+    <div class="admin-modal admin-modal-sm" role="dialog" aria-modal="true" aria-labelledby="collaborator-modal-title">
+      <div class="admin-modal-header">
+        <h2 id="collaborator-modal-title">Novo colaborador</h2>
+        <button type="button" class="admin-modal-close" id="collaborator-modal-close" aria-label="Fechar">×</button>
+      </div>
+
+      <form class="admin-form" id="collaborator-form">
+        <input type="hidden" id="collaborator-id" />
+
+        <div class="admin-field">
+          <label for="collaborator-name">Nome *</label>
+          <input type="text" id="collaborator-name" required minlength="2" maxlength="120" placeholder="Ex.: Ana Souza" />
+        </div>
+        <div class="admin-field">
+          <label for="collaborator-phone">Telefone</label>
+          <input type="text" id="collaborator-phone" maxlength="40" inputmode="tel" placeholder="(51) 99999-9999" />
+        </div>
+
+        <fieldset class="admin-field admin-fieldset">
+          <legend>Funções *</legend>
+          <div class="admin-check-grid">
+            <label class="admin-checkbox"><input type="checkbox" name="collaborator-role" value="banhista" /><span>Banhista</span></label>
+            <label class="admin-checkbox"><input type="checkbox" name="collaborator-role" value="tosador" /><span>Tosador</span></label>
+            <label class="admin-checkbox"><input type="checkbox" name="collaborator-role" value="motorista" /><span>Motorista (Táxi Pet)</span></label>
+          </div>
+        </fieldset>
+
+        <div class="admin-field">
+          <label class="admin-checkbox"><input type="checkbox" id="collaborator-active" checked /><span>Ativo (pode ser escolhido nos atendimentos)</span></label>
+        </div>
+
+        <p class="admin-alert admin-alert-error" id="collaborator-form-error" role="alert" hidden></p>
+
+        <div class="admin-form-actions">
+          <button type="submit" class="btn-admin btn-admin-gold" id="collaborator-save-btn">Salvar colaborador</button>
+          <button type="button" class="btn-admin btn-admin-ghost" id="collaborator-modal-cancel">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: responsáveis e valor da solicitação -->
+  <div class="admin-modal-backdrop" id="booking-assignment-modal" hidden>
+    <div class="admin-modal" role="dialog" aria-modal="true" aria-labelledby="booking-assignment-title">
+      <div class="admin-modal-header">
+        <h2 id="booking-assignment-title">Responsáveis e valor</h2>
+        <button type="button" class="admin-modal-close" id="booking-assignment-modal-close" aria-label="Fechar">×</button>
+      </div>
+
+      <form class="admin-form" id="booking-assignment-form">
+        <p class="admin-muted" id="booking-assignment-summary"></p>
+
+        <div class="admin-field">
+          <label for="booking-price">Valor final (R$) *</label>
+          <input type="text" id="booking-price" inputmode="decimal" required placeholder="Ex.: 89,90" />
+          <small class="admin-hint" id="booking-price-hint"></small>
+        </div>
+
+        <div class="admin-form" id="booking-roles"></div>
+        <small class="admin-hint">
+          Com mais de um responsável na mesma função, o repasse dela é dividido em partes iguais.
+        </small>
+
+        <p class="assignment-preview" id="booking-assignment-preview" aria-live="polite"></p>
+
+        <p class="admin-alert admin-alert-error" id="booking-assignment-error" role="alert" hidden></p>
+
+        <div class="admin-form-actions">
+          <button type="submit" class="btn-admin btn-admin-gold" id="booking-assignment-save-btn">Salvar</button>
+          <button type="button" class="btn-admin btn-admin-ghost" id="booking-assignment-modal-cancel">Cancelar</button>
         </div>
       </form>
     </div>

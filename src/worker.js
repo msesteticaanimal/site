@@ -13,6 +13,14 @@ const PBKDF2_ITERATIONS = 100000;
 const ALLOWED_CATEGORIES = ['banho', 'tosa', 'higiene', 'taxi'];
 const BOOKING_STATUSES = ['novo', 'em_andamento', 'concluido', 'cancelado'];
 
+const ROLES = ['banhista', 'tosador', 'motorista'];
+const ROLE_LABELS = { banhista: 'Banhista', tosador: 'Tosador', motorista: 'Motorista' };
+const COMMISSION_TYPES = ['percent', 'fixed'];
+
+// O Brasil não adota horário de verão desde 2019: Brasília fica fixa em UTC-3.
+const LOCAL_UTC_OFFSET = '-03:00';
+const LOCAL_UTC_OFFSET_MS = -3 * 60 * 60 * 1000;
+
 const GEO_USER_AGENT = 'MSesteticaAnimal/1.0 (+https://msesteticaanimal.com.br)';
 
 const DEFAULT_ORIGIN_ADDRESS = 'Av. Presidente Getúlio Vargas, 2779 - Bela Vista, Alvorada/RS, Brasil';
@@ -156,10 +164,150 @@ function formatKm(value) {
 }
 
 /* --------------------------------------------------------------------------
+   Funções e repasses
+   -------------------------------------------------------------------------- */
+
+function parseRoles(value) {
+  const roles = Array.isArray(value) ? value : [];
+  if (!roles.length) throw new HttpError(400, 'Selecione ao menos uma função.');
+  if (roles.some((role) => !ROLES.includes(role))) throw new HttpError(400, 'Função inválida.');
+  return ROLES.filter((role) => roles.includes(role));
+}
+
+function parseServiceRoles(value) {
+  const items = Array.isArray(value) ? value : [];
+  const roles = parseRoles(items.map((item) => item && item.role));
+  if (roles.length !== items.length) throw new HttpError(400, 'Função repetida no serviço.');
+
+  const rules = roles.map((role) => {
+    const { commissionType, commissionValue } = items.find((item) => item.role === role);
+    if (!COMMISSION_TYPES.includes(commissionType)) {
+      throw new HttpError(400, 'Tipo de repasse inválido.');
+    }
+    const label = `Repasse (${ROLE_LABELS[role]})`;
+    return {
+      role,
+      commissionType,
+      commissionValue:
+        commissionType === 'percent'
+          ? parseInteger(commissionValue, label, { min: 0, max: 100 })
+          : parseCents(commissionValue, label),
+    };
+  });
+
+  const percentTotal = rules
+    .filter((rule) => rule.commissionType === 'percent')
+    .reduce((sum, rule) => sum + rule.commissionValue, 0);
+  if (percentTotal > 100) {
+    throw new HttpError(400, 'A soma dos percentuais de repasse não pode passar de 100%.');
+  }
+  return rules;
+}
+
+function rowsToRules(rows = []) {
+  return rows
+    .map((row) => ({
+      role: row.role,
+      commissionType: row.commission_type,
+      commissionValue: row.commission_value,
+    }))
+    .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role));
+}
+
+function computeCommissionCents(priceCents, { commissionType, commissionValue }) {
+  if (commissionType === 'fixed') return Math.min(commissionValue, priceCents);
+  return Math.round((priceCents * commissionValue) / 100);
+}
+
+/* Divide o repasse de cada função igualmente entre os responsáveis; os centavos
+   que sobram vão para os primeiros da lista. */
+function computeAssignments(priceCents, rules, collaboratorsByRole) {
+  return rules.map((rule) => {
+    const collaborators = collaboratorsByRole.get(rule.role) || [];
+    const commissionCents = computeCommissionCents(priceCents, rule);
+    const share = Math.floor(commissionCents / collaborators.length);
+    const remainder = commissionCents % collaborators.length;
+    return {
+      ...rule,
+      collaborators: collaborators.map(({ id, name, active }, index) => ({
+        id,
+        name,
+        active,
+        amountCents: share + (index < remainder ? 1 : 0),
+      })),
+    };
+  });
+}
+
+function sumPayouts(assignments) {
+  return assignments
+    .flatMap((assignment) => assignment.collaborators)
+    .reduce((sum, collaborator) => sum + collaborator.amountCents, 0);
+}
+
+function assertPayoutsFitPrice(priceCents, assignments) {
+  const total = sumPayouts(assignments);
+  if (total > priceCents) {
+    throw new HttpError(
+      400,
+      `Os repasses somam ${formatBRL(total)}, acima do valor final de ${formatBRL(priceCents)}.`
+    );
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Períodos do financeiro
+   -------------------------------------------------------------------------- */
+
+function isValidDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function addDays(dateText, days) {
+  const date = new Date(`${dateText}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function startOfLocalDay(dateText) {
+  return new Date(`${dateText}T00:00:00${LOCAL_UTC_OFFSET}`).toISOString();
+}
+
+function resolveFinancePeriod(searchParams) {
+  const period = searchParams.get('period') || 'today';
+  const today = new Date(Date.now() + LOCAL_UTC_OFFSET_MS).toISOString().slice(0, 10);
+
+  if (period === 'today') return { from: today, to: today };
+  if (period === 'week') {
+    const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+    const monday = addDays(today, -((weekday + 6) % 7));
+    return { from: monday, to: addDays(monday, 6) };
+  }
+  if (period === 'month') {
+    const [year, month] = today.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+    return { from: `${today.slice(0, 7)}-01`, to: lastDay };
+  }
+  if (period !== 'custom') throw new HttpError(400, 'Período inválido.');
+
+  const from = searchParams.get('from') || '';
+  const to = searchParams.get('to') || '';
+  if (!isValidDate(from) || !isValidDate(to)) {
+    throw new HttpError(400, 'Informe a data inicial e a final do período.');
+  }
+  if (from > to) {
+    throw new HttpError(400, 'A data inicial deve ser anterior ou igual à data final.');
+  }
+  return { from, to };
+}
+
+/* --------------------------------------------------------------------------
    Serviços (serialização)
    -------------------------------------------------------------------------- */
 
-function rowToService(row, admin = false) {
+function rowToService(row, admin = false, roleRows = []) {
   let features = [];
   try {
     const parsed = JSON.parse(row.features || '[]');
@@ -186,6 +334,7 @@ function rowToService(row, admin = false) {
   if (admin) {
     service.active = Boolean(row.active);
     service.sortOrder = row.sort_order;
+    service.roles = rowsToRules(roleRows);
     service.createdAt = row.created_at;
     service.updatedAt = row.updated_at;
   }
@@ -787,14 +936,14 @@ async function handleCreateBooking(request, env) {
   }
 
   const now = nowIso();
-  const result = await env.DB.prepare(
-    `INSERT INTO bookings
-       (tutor_name, pet_name, pet_type, service_id, service_name, preferred_period, pet_breed, notes,
-        address, distance_km, billed_distance_km, duration_min, estimated_price_cents, quote_json,
-        status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
+  const [result] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO bookings
+         (tutor_name, pet_name, pet_type, service_id, service_name, preferred_period, pet_breed, notes,
+          address, distance_km, billed_distance_km, duration_min, estimated_price_cents, quote_json,
+          status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
       tutorName,
       petName,
       petType,
@@ -812,8 +961,14 @@ async function handleCreateBooking(request, env) {
       'novo',
       now,
       now
-    )
-    .run();
+    ),
+    env.DB.prepare(
+      `INSERT INTO booking_roles (booking_id, role, commission_type, commission_value)
+       SELECT (SELECT MAX(id) FROM bookings), role, commission_type, commission_value
+         FROM service_roles
+        WHERE service_id = ?`
+    ).bind(service.id),
+  ]);
 
   const id = Number(result.meta && result.meta.last_row_id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -978,28 +1133,43 @@ async function handleAdminChangePassword(request, env, url) {
   return json({ ok: true });
 }
 
+async function getAdminService(env, id) {
+  const [services, roles] = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM services WHERE id = ?').bind(id),
+    env.DB.prepare('SELECT * FROM service_roles WHERE service_id = ?').bind(id),
+  ]);
+  return rowToService(services.results[0], true, roles.results);
+}
+
 async function handleAdminServices(request, env, url) {
   const method = request.method.toUpperCase();
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
   if (path === '/api/admin/services' && method === 'GET') {
-    const rows = await env.DB.prepare(
-      'SELECT * FROM services ORDER BY sort_order ASC, id ASC'
-    ).all();
-    return json({ ok: true, services: (rows.results || []).map((row) => rowToService(row, true)) });
+    const [services, roles] = await env.DB.batch([
+      env.DB.prepare('SELECT * FROM services ORDER BY sort_order ASC, id ASC'),
+      env.DB.prepare('SELECT * FROM service_roles'),
+    ]);
+    const rolesByService = Map.groupBy(roles.results, (row) => row.service_id);
+    return json({
+      ok: true,
+      services: services.results.map((row) => rowToService(row, true, rolesByService.get(row.id))),
+    });
   }
 
   if (path === '/api/admin/services' && method === 'POST') {
     assertSameOrigin(request, url);
-    const payload = parseServicePayload(await readJsonBody(request));
+    const body = await readJsonBody(request);
+    const payload = parseServicePayload(body);
+    const rules = parseServiceRoles(body.roles);
     const now = nowIso();
-    const result = await env.DB.prepare(
-      `INSERT INTO services
-         (name, category_label, categories, description, features, price_label, badge,
-          featured, is_taxi, active, sort_order, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(
+    const [result] = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO services
+           (name, category_label, categories, description, features, price_label, badge,
+            featured, is_taxi, active, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
         payload.name,
         payload.categoryLabel,
         payload.categories,
@@ -1013,12 +1183,17 @@ async function handleAdminServices(request, env, url) {
         payload.sortOrder,
         now,
         now
-      )
-      .run();
+      ),
+      ...rules.map((rule) =>
+        env.DB.prepare(
+          `INSERT INTO service_roles (service_id, role, commission_type, commission_value)
+           VALUES ((SELECT MAX(id) FROM services), ?, ?, ?)`
+        ).bind(rule.role, rule.commissionType, rule.commissionValue)
+      ),
+    ]);
 
     const id = Number(result.meta && result.meta.last_row_id);
-    const row = await env.DB.prepare('SELECT * FROM services WHERE id = ?').bind(id).first();
-    return json({ ok: true, service: rowToService(row, true) }, 201);
+    return json({ ok: true, service: await getAdminService(env, id) }, 201);
   }
 
   const match = path.match(/^\/api\/admin\/services\/(\d+)$/);
@@ -1030,16 +1205,18 @@ async function handleAdminServices(request, env, url) {
     const existing = await env.DB.prepare('SELECT id FROM services WHERE id = ?').bind(id).first();
     if (!existing) throw new HttpError(404, 'Serviço não encontrado.', 'NOT_FOUND');
 
-    const payload = parseServicePayload(await readJsonBody(request));
+    const body = await readJsonBody(request);
+    const payload = parseServicePayload(body);
+    const rules = body.roles === undefined ? null : parseServiceRoles(body.roles);
     const now = nowIso();
-    await env.DB.prepare(
-      `UPDATE services
-          SET name = ?, category_label = ?, categories = ?, description = ?, features = ?,
-              price_label = ?, badge = ?, featured = ?, is_taxi = ?, active = ?,
-              sort_order = ?, updated_at = ?
-        WHERE id = ?`
-    )
-      .bind(
+    const statements = [
+      env.DB.prepare(
+        `UPDATE services
+            SET name = ?, category_label = ?, categories = ?, description = ?, features = ?,
+                price_label = ?, badge = ?, featured = ?, is_taxi = ?, active = ?,
+                sort_order = ?, updated_at = ?
+          WHERE id = ?`
+      ).bind(
         payload.name,
         payload.categoryLabel,
         payload.categories,
@@ -1053,11 +1230,22 @@ async function handleAdminServices(request, env, url) {
         payload.sortOrder,
         now,
         id
-      )
-      .run();
+      ),
+    ];
+    if (rules) {
+      statements.push(
+        env.DB.prepare('DELETE FROM service_roles WHERE service_id = ?').bind(id),
+        ...rules.map((rule) =>
+          env.DB.prepare(
+            `INSERT INTO service_roles (service_id, role, commission_type, commission_value)
+             VALUES (?, ?, ?, ?)`
+          ).bind(id, rule.role, rule.commissionType, rule.commissionValue)
+        )
+      );
+    }
+    await env.DB.batch(statements);
 
-    const row = await env.DB.prepare('SELECT * FROM services WHERE id = ?').bind(id).first();
-    return json({ ok: true, service: rowToService(row, true) });
+    return json({ ok: true, service: await getAdminService(env, id) });
   }
 
   if (method === 'DELETE') {
@@ -1141,7 +1329,150 @@ async function handleAdminTaxiSettings(request, env, url) {
   throw new HttpError(405, 'Método não permitido.', 'METHOD_NOT_ALLOWED');
 }
 
-function rowToBooking(row) {
+async function listCollaborators(env) {
+  const [collaborators, roles] = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM collaborators ORDER BY active DESC, name COLLATE NOCASE, id'),
+    env.DB.prepare('SELECT * FROM collaborator_roles'),
+  ]);
+  const rolesByCollaborator = Map.groupBy(roles.results, (row) => row.collaborator_id);
+  return collaborators.results.map((row) => {
+    const own = (rolesByCollaborator.get(row.id) || []).map((item) => item.role);
+    return {
+      id: row.id,
+      name: row.name,
+      phone: row.phone,
+      active: Boolean(row.active),
+      roles: ROLES.filter((role) => own.includes(role)),
+    };
+  });
+}
+
+async function getCollaborator(env, id) {
+  return (await listCollaborators(env)).find((collaborator) => collaborator.id === id) || null;
+}
+
+function parseCollaboratorPayload(body) {
+  return {
+    name: cleanText(body.name, 'Nome do colaborador', { required: true, min: 2, max: 120 }),
+    phone: cleanText(body.phone, 'Telefone', { max: 40 }),
+    active: body.active === undefined || Boolean(body.active) ? 1 : 0,
+    roles: parseRoles(body.roles),
+  };
+}
+
+async function handleAdminCollaborators(request, env, url) {
+  const method = request.method.toUpperCase();
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+
+  if (path === '/api/admin/collaborators' && method === 'GET') {
+    return json({ ok: true, collaborators: await listCollaborators(env) });
+  }
+
+  if (path === '/api/admin/collaborators' && method === 'POST') {
+    assertSameOrigin(request, url);
+    const payload = parseCollaboratorPayload(await readJsonBody(request));
+    const now = nowIso();
+    const [result] = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO collaborators (name, phone, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`
+      ).bind(payload.name, payload.phone, payload.active, now, now),
+      ...payload.roles.map((role) =>
+        env.DB.prepare(
+          `INSERT INTO collaborator_roles (collaborator_id, role)
+           VALUES ((SELECT MAX(id) FROM collaborators), ?)`
+        ).bind(role)
+      ),
+    ]);
+    const collaborator = await getCollaborator(env, Number(result.meta.last_row_id));
+    return json({ ok: true, collaborator }, 201);
+  }
+
+  const match = path.match(/^\/api\/admin\/collaborators\/(\d+)$/);
+  if (!match) throw new HttpError(404, 'Rota não encontrada.', 'NOT_FOUND');
+  if (method !== 'PUT') throw new HttpError(405, 'Método não permitido.', 'METHOD_NOT_ALLOWED');
+
+  assertSameOrigin(request, url);
+  const id = Number(match[1]);
+  const existing = await getCollaborator(env, id);
+  if (!existing) throw new HttpError(404, 'Colaborador não encontrado.', 'NOT_FOUND');
+
+  const payload = parseCollaboratorPayload(await readJsonBody(request));
+  const history = await env.DB.prepare(
+    'SELECT DISTINCT role FROM booking_collaborators WHERE collaborator_id = ?'
+  )
+    .bind(id)
+    .all();
+  const blocked = history.results.find(({ role }) => !payload.roles.includes(role));
+  if (blocked) {
+    throw new HttpError(
+      409,
+      `${existing.name} já tem atendimentos como ${ROLE_LABELS[blocked.role]}. Para preservar o histórico, essa função não pode ser removida.`,
+      'ROLE_HAS_HISTORY'
+    );
+  }
+
+  await env.DB.batch([
+    env.DB.prepare(
+      'UPDATE collaborators SET name = ?, phone = ?, active = ?, updated_at = ? WHERE id = ?'
+    ).bind(payload.name, payload.phone, payload.active, nowIso(), id),
+    env.DB.prepare('DELETE FROM collaborator_roles WHERE collaborator_id = ?').bind(id),
+    ...payload.roles.map((role) =>
+      env.DB.prepare('INSERT INTO collaborator_roles (collaborator_id, role) VALUES (?, ?)').bind(
+        id,
+        role
+      )
+    ),
+  ]);
+  return json({ ok: true, collaborator: await getCollaborator(env, id) });
+}
+
+const BOOKING_SELECT = `SELECT b.*, s.price_label AS service_price_label
+                          FROM bookings b
+                          LEFT JOIN services s ON s.id = b.service_id`;
+
+async function rowsToBookings(env, rows) {
+  // json_each recebe a lista em um único parâmetro: o D1 aceita no máximo 100 por consulta.
+  const ids = JSON.stringify(rows.map((row) => row.id));
+  const [recorded, collaborators, current] = await env.DB.batch([
+    env.DB.prepare(
+      'SELECT * FROM booking_roles WHERE booking_id IN (SELECT value FROM json_each(?))'
+    ).bind(ids),
+    env.DB.prepare(
+      `SELECT bc.booking_id, bc.role, bc.amount_cents, c.id, c.name, c.active
+         FROM booking_collaborators bc
+         JOIN collaborators c ON c.id = bc.collaborator_id
+        WHERE bc.booking_id IN (SELECT value FROM json_each(?))
+        ORDER BY c.id`
+    ).bind(ids),
+    env.DB.prepare('SELECT * FROM service_roles'),
+  ]);
+  const recordedByBooking = Map.groupBy(recorded.results, (row) => row.booking_id);
+  const collaboratorsByBooking = Map.groupBy(collaborators.results, (row) => row.booking_id);
+  const currentByService = Map.groupBy(current.results, (row) => row.service_id);
+
+  return rows.map((row) =>
+    rowToBooking(row, {
+      recordedRules: rowsToRules(recordedByBooking.get(row.id)),
+      currentRules: rowsToRules(currentByService.get(row.service_id)),
+      collaborators: (collaboratorsByBooking.get(row.id) || []).map((item) => ({
+        id: item.id,
+        name: item.name,
+        active: Boolean(item.active),
+        role: item.role,
+        amountCents: item.amount_cents,
+      })),
+    })
+  );
+}
+
+async function getBooking(env, id) {
+  const row = await env.DB.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).bind(id).first();
+  if (!row) throw new HttpError(404, 'Solicitação não encontrada.', 'NOT_FOUND');
+  return (await rowsToBookings(env, [row]))[0];
+}
+
+function rowToBooking(row, { recordedRules, currentRules, collaborators }) {
   let quote = null;
   if (row.quote_json) {
     try {
@@ -1150,6 +1481,19 @@ function rowToBooking(row) {
       quote = null;
     }
   }
+
+  // Até a conclusão vale a regra atual do serviço; depois, a registrada — exceto se
+  // o repasse ainda estava zerado, para permitir corrigir atendimentos já concluídos.
+  const concluded = row.status === 'concluido';
+  const frozen = concluded && recordedRules.some((rule) => rule.commissionValue > 0);
+  const rules = currentRules.length && !frozen ? currentRules : recordedRules;
+  const collaboratorsByRole = Map.groupBy(collaborators, (collaborator) => collaborator.role);
+  const assignments = concluded
+    ? recordedRules.map((rule) => ({
+        ...rule,
+        collaborators: collaboratorsByRole.get(rule.role) || [],
+      }))
+    : computeAssignments(row.price_cents ?? 0, rules, collaboratorsByRole);
 
   return {
     id: row.id,
@@ -1166,11 +1510,85 @@ function rowToBooking(row) {
     billedDistanceKm: row.billed_distance_km,
     durationMin: row.duration_min,
     estimatedPriceCents: row.estimated_price_cents,
+    servicePriceLabel: row.service_price_label,
+    priceCents: row.price_cents,
+    rules,
+    assignments,
     quote,
     status: row.status,
+    completedAt: row.completed_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function assignmentStatements(env, bookingId, assignments) {
+  return [
+    env.DB.prepare('DELETE FROM booking_roles WHERE booking_id = ?').bind(bookingId),
+    ...assignments.flatMap(({ role, commissionType, commissionValue, collaborators }) => [
+      env.DB.prepare(
+        `INSERT INTO booking_roles (booking_id, role, commission_type, commission_value)
+         VALUES (?, ?, ?, ?)`
+      ).bind(bookingId, role, commissionType, commissionValue),
+      ...collaborators.map((collaborator) =>
+        env.DB.prepare(
+          `INSERT INTO booking_collaborators (booking_id, role, collaborator_id, amount_cents)
+           VALUES (?, ?, ?, ?)`
+        ).bind(bookingId, role, collaborator.id, collaborator.amountCents)
+      ),
+    ]),
+  ];
+}
+
+async function handleAdminBookingAssignment(request, env, url, id) {
+  assertSameOrigin(request, url);
+  const booking = await getBooking(env, id);
+  if (booking.status === 'cancelado') {
+    throw new HttpError(400, 'Reabra a solicitação cancelada antes de definir responsáveis.');
+  }
+
+  const body = await readJsonBody(request);
+  const priceCents = parseCents(body.priceCents, 'Valor final');
+  const team = new Map(
+    (await listCollaborators(env)).map((collaborator) => [collaborator.id, collaborator])
+  );
+
+  const collaboratorsByRole = new Map();
+  for (const { role } of booking.rules) {
+    const requested = body.collaborators && body.collaborators[role];
+    const ids = [...new Set(Array.isArray(requested) ? requested.map(Number) : [])];
+    if (!ids.length) {
+      throw new HttpError(400, `Selecione ao menos um responsável: ${ROLE_LABELS[role]}.`);
+    }
+    const assigned = booking.assignments.find((assignment) => assignment.role === role);
+    const collaborators = ids
+      .sort((a, b) => a - b)
+      .map((collaboratorId) => {
+        const collaborator = team.get(collaboratorId);
+        if (!collaborator || !collaborator.roles.includes(role)) {
+          throw new HttpError(400, `Responsável inválido para a função ${ROLE_LABELS[role]}.`);
+        }
+        const alreadyAssigned =
+          assigned && assigned.collaborators.some((item) => item.id === collaboratorId);
+        if (!collaborator.active && !alreadyAssigned) {
+          throw new HttpError(400, `O cadastro de ${collaborator.name} está inativo.`);
+        }
+        return collaborator;
+      });
+    collaboratorsByRole.set(role, collaborators);
+  }
+
+  const assignments = computeAssignments(priceCents, booking.rules, collaboratorsByRole);
+  assertPayoutsFitPrice(priceCents, assignments);
+  await env.DB.batch([
+    ...assignmentStatements(env, id, assignments),
+    env.DB.prepare('UPDATE bookings SET price_cents = ?, updated_at = ? WHERE id = ?').bind(
+      priceCents,
+      nowIso(),
+      id
+    ),
+  ]);
+  return json({ ok: true, booking: await getBooking(env, id) });
 }
 
 async function handleAdminBookings(request, env, url) {
@@ -1179,9 +1597,14 @@ async function handleAdminBookings(request, env, url) {
 
   if (path === '/api/admin/bookings' && method === 'GET') {
     const rows = await env.DB.prepare(
-      'SELECT * FROM bookings ORDER BY created_at DESC, id DESC LIMIT 100'
+      `${BOOKING_SELECT} ORDER BY b.created_at DESC, b.id DESC LIMIT 100`
     ).all();
-    return json({ ok: true, bookings: (rows.results || []).map(rowToBooking) });
+    return json({ ok: true, bookings: await rowsToBookings(env, rows.results) });
+  }
+
+  const assignmentMatch = path.match(/^\/api\/admin\/bookings\/(\d+)\/assignment$/);
+  if (assignmentMatch && method === 'PUT') {
+    return await handleAdminBookingAssignment(request, env, url, Number(assignmentMatch[1]));
   }
 
   const match = path.match(/^\/api\/admin\/bookings\/(\d+)$/);
@@ -1194,20 +1617,111 @@ async function handleAdminBookings(request, env, url) {
       throw new HttpError(400, 'Status inválido.');
     }
 
-    const result = await env.DB.prepare(
-      'UPDATE bookings SET status = ?, updated_at = ? WHERE id = ?'
-    )
-      .bind(status, nowIso(), id)
-      .run();
-    if (!result.meta || !result.meta.changes) {
-      throw new HttpError(404, 'Solicitação não encontrada.', 'NOT_FOUND');
+    const booking = await getBooking(env, id);
+    const now = nowIso();
+    const statements = [];
+    let completedAt = null;
+    if (status === 'concluido' && booking.status === 'concluido') {
+      completedAt = booking.completedAt;
+    } else if (status === 'concluido') {
+      const pending =
+        booking.priceCents === null ||
+        !booking.assignments.length ||
+        booking.assignments.some((assignment) => !assignment.collaborators.length);
+      if (pending) {
+        throw new HttpError(
+          400,
+          'Defina o valor final e os responsáveis antes de concluir a solicitação.',
+          'ASSIGNMENT_REQUIRED'
+        );
+      }
+      assertPayoutsFitPrice(booking.priceCents, booking.assignments);
+      completedAt = now;
+      statements.push(...assignmentStatements(env, id, booking.assignments));
     }
 
-    const row = await env.DB.prepare('SELECT * FROM bookings WHERE id = ?').bind(id).first();
-    return json({ ok: true, booking: rowToBooking(row) });
+    statements.push(
+      env.DB.prepare(
+        'UPDATE bookings SET status = ?, completed_at = ?, updated_at = ? WHERE id = ?'
+      ).bind(status, completedAt, now, id)
+    );
+    await env.DB.batch(statements);
+
+    return json({ ok: true, booking: await getBooking(env, id) });
   }
 
   throw new HttpError(404, 'Rota não encontrada.', 'NOT_FOUND');
+}
+
+async function handleAdminFinance(request, env, url) {
+  if (request.method.toUpperCase() !== 'GET') {
+    throw new HttpError(405, 'Método não permitido.', 'METHOD_NOT_ALLOWED');
+  }
+
+  const { from, to } = resolveFinancePeriod(url.searchParams);
+  const rows = await env.DB.prepare(
+    `${BOOKING_SELECT}
+      WHERE b.status = 'concluido' AND b.completed_at >= ? AND b.completed_at < ?
+      ORDER BY b.completed_at, b.id`
+  )
+    .bind(startOfLocalDay(from), startOfLocalDay(addDays(to, 1)))
+    .all();
+
+  const totals = {
+    bookingsCount: rows.results.length,
+    revenueCents: 0,
+    payoutsCents: 0,
+    byRole: { banhista: 0, tosador: 0, motorista: 0 },
+  };
+  const collaborators = new Map();
+
+  const bookings = (await rowsToBookings(env, rows.results)).map((booking) => {
+    const priceCents = booking.priceCents ?? booking.estimatedPriceCents ?? 0;
+    const payouts = new Map();
+    for (const { role, collaborators: responsible } of booking.assignments) {
+      for (const { id, name, active, amountCents } of responsible) {
+        if (!collaborators.has(id)) {
+          collaborators.set(id, {
+            id,
+            name,
+            active,
+            bookingsCount: 0,
+            totalCents: 0,
+            byRole: { banhista: 0, tosador: 0, motorista: 0 },
+          });
+        }
+        const summary = collaborators.get(id);
+        if (!payouts.has(id)) {
+          payouts.set(id, { id, name, amountCents: 0 });
+          summary.bookingsCount += 1;
+        }
+        payouts.get(id).amountCents += amountCents;
+        summary.totalCents += amountCents;
+        summary.byRole[role] += amountCents;
+        totals.byRole[role] += amountCents;
+        totals.payoutsCents += amountCents;
+      }
+    }
+    totals.revenueCents += priceCents;
+    return {
+      id: booking.id,
+      completedAt: booking.completedAt,
+      tutorName: booking.tutorName,
+      petName: booking.petName,
+      serviceName: booking.serviceName,
+      priceCents,
+      payouts: [...payouts.values()],
+    };
+  });
+
+  return json({
+    ok: true,
+    from,
+    to,
+    totals,
+    collaborators: [...collaborators.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    bookings,
+  });
 }
 
 async function handleApi(request, env, url) {
@@ -1250,6 +1764,12 @@ async function handleApi(request, env, url) {
 
       if (path.startsWith('/api/admin/services')) {
         return await handleAdminServices(request, env, url);
+      }
+      if (path.startsWith('/api/admin/collaborators')) {
+        return await handleAdminCollaborators(request, env, url);
+      }
+      if (path === '/api/admin/finance') {
+        return await handleAdminFinance(request, env, url);
       }
       if (path === '/api/admin/taxi-settings') {
         return await handleAdminTaxiSettings(request, env, url);

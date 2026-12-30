@@ -205,6 +205,7 @@ body {
 .admin-field input[type="email"],
 .admin-field input[type="password"],
 .admin-field input[type="number"],
+.admin-field input[type="date"],
 .admin-field select,
 .admin-field textarea,
 .booking-status-row select {
@@ -216,6 +217,10 @@ body {
   color: var(--color-ivory);
   font-family: inherit;
   font-size: 0.9rem;
+}
+
+.admin-field input[type="date"] {
+  color-scheme: dark;
 }
 
 .admin-field textarea {
@@ -282,6 +287,17 @@ body {
   height: 16px;
   flex: none;
   accent-color: var(--color-gold-metallic);
+}
+
+.service-role-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr);
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.service-role-row :disabled {
+  opacity: 0.45;
 }
 
 .admin-form-actions {
@@ -590,7 +606,8 @@ body {
   white-space: pre-wrap;
 }
 
-.booking-taxi {
+.booking-taxi,
+.booking-assignment {
   padding: 10px 12px;
   border: 1px solid var(--color-bronze-border);
   border-radius: var(--radius-sm);
@@ -619,6 +636,134 @@ body {
   min-width: 160px;
   padding: 7px 10px;
   font-size: 0.82rem;
+}
+
+.booking-assignment strong {
+  font-weight: 600;
+  color: var(--color-gold-champagne);
+}
+
+.assignment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.assignment-option {
+  display: flex;
+  padding: 9px 12px;
+  border: 1px solid var(--color-bronze-border);
+  border-radius: var(--radius-sm);
+}
+
+.assignment-option:has(input:checked) {
+  border-color: var(--color-bronze-dark);
+  background-color: rgba(200, 149, 78, 0.07);
+}
+
+.assignment-amount {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--color-gold-champagne);
+}
+
+.assignment-preview {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--color-ivory);
+}
+
+/* Financeiro */
+.finance-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.finance-controls .admin-field {
+  min-width: 160px;
+}
+
+.finance-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.finance-content h3 {
+  margin: 8px 0 -4px;
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  color: var(--color-ivory);
+}
+
+.finance-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.finance-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  background-color: rgba(6, 5, 4, 0.55);
+  border: 1px solid var(--color-bronze-border);
+  border-radius: var(--radius-md);
+  font-size: 0.8rem;
+  color: var(--color-sand-muted);
+}
+
+.finance-card strong {
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  color: var(--color-gold-champagne);
+}
+
+.finance-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--color-bronze-border);
+  border-radius: var(--radius-md);
+}
+
+.finance-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  color: #D9CCB8;
+}
+
+.finance-table th,
+.finance-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-bronze-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.finance-table th {
+  font-weight: 600;
+  color: var(--color-gold-champagne);
+  white-space: nowrap;
+}
+
+.finance-table tbody:last-child tr:last-child td,
+.finance-table tfoot td {
+  border-bottom: 0;
+}
+
+.finance-table tfoot td {
+  font-weight: 700;
+  color: var(--color-ivory);
+}
+
+.finance-table .is-number {
+  text-align: right;
+  white-space: nowrap;
 }
 
 /* Modais */
@@ -741,6 +886,14 @@ body {
 
   .admin-modal {
     padding: 18px;
+  }
+
+  .service-role-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .service-role-row .admin-checkbox {
+    grid-column: 1 / -1;
   }
 
   .admin-tabs {

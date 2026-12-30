@@ -7,8 +7,11 @@ const state = {
   loginPassword: '',
   currentTab: 'services',
   services: [],
+  collaborators: [],
   taxiSettings: null,
   bookings: [],
+  assignment: null,
+  finance: null,
 };
 
 const BOOKING_STATUS_LABELS = {
@@ -16,6 +19,12 @@ const BOOKING_STATUS_LABELS = {
   em_andamento: 'Em andamento',
   concluido: 'Concluído',
   cancelado: 'Cancelado',
+};
+
+const ROLE_LABELS = {
+  banhista: 'Banhista',
+  tosador: 'Tosador',
+  motorista: 'Motorista',
 };
 
 const ui = {};
@@ -37,6 +46,10 @@ function formatKm(value) {
     .replace('.', ',')
     .replace(/,00$/, '')
     .replace(/(,\d)0$/, '$1');
+}
+
+function commissionText({ commissionType, commissionValue }) {
+  return commissionType === 'fixed' ? formatBRL(commissionValue) : `${commissionValue}%`;
 }
 
 function makeEl(tag, className, text) {
@@ -120,6 +133,10 @@ function showView(name) {
   }
 }
 
+function getModals() {
+  return [ui.serviceModal, ui.collaboratorModal, ui.assignmentModal, ui.passwordModal];
+}
+
 function openModal(id) {
   const modal = document.getElementById(id);
   if (!modal) return;
@@ -131,14 +148,13 @@ function closeModal(id) {
   const modal = document.getElementById(id);
   if (!modal) return;
   modal.hidden = true;
-  if (ui.serviceModal && ui.serviceModal.hidden && ui.passwordModal && ui.passwordModal.hidden) {
-    document.body.style.overflow = '';
-  }
+  if (getModals().every((item) => item.hidden)) document.body.style.overflow = '';
 }
 
 function closeAllModals() {
-  if (ui.serviceModal) ui.serviceModal.hidden = true;
-  if (ui.passwordModal) ui.passwordModal.hidden = true;
+  getModals().forEach((modal) => {
+    modal.hidden = true;
+  });
   document.body.style.overflow = '';
 }
 
@@ -309,8 +325,11 @@ async function handleLogout() {
   state.admin = null;
   state.loginPassword = '';
   state.services = [];
+  state.collaborators = [];
   state.bookings = [];
   state.taxiSettings = null;
+  state.assignment = null;
+  state.finance = null;
   closeAllModals();
   showView('login');
   showAlert(ui.loginError, '');
@@ -330,8 +349,10 @@ function switchTab(tabName) {
 
   const panels = {
     services: document.getElementById('panel-services'),
-    taxi: document.getElementById('panel-taxi'),
+    collaborators: document.getElementById('panel-collaborators'),
     bookings: document.getElementById('panel-bookings'),
+    finance: document.getElementById('panel-finance'),
+    taxi: document.getElementById('panel-taxi'),
   };
 
   Object.entries(panels).forEach(([name, panel]) => {
@@ -339,8 +360,10 @@ function switchTab(tabName) {
   });
 
   if (tabName === 'services') loadServices();
-  if (tabName === 'taxi') loadTaxiSettings();
+  if (tabName === 'collaborators') loadCollaborators();
   if (tabName === 'bookings') loadBookings();
+  if (tabName === 'finance') loadFinance();
+  if (tabName === 'taxi') loadTaxiSettings();
 }
 
 /* --------------------------------------------------------------------------
@@ -376,7 +399,17 @@ function serviceToPayload(service) {
     isTaxi: Boolean(service.isTaxi),
     active: Boolean(service.active),
     sortOrder: Number(service.sortOrder) || 0,
+    roles: service.roles,
   };
+}
+
+function serviceRolesText(rules) {
+  if (rules.every((rule) => !rule.commissionValue)) {
+    return `Repasse a definir: ${rules.map((rule) => ROLE_LABELS[rule.role]).join(' + ')}`;
+  }
+  return `Repasse: ${rules
+    .map((rule) => `${ROLE_LABELS[rule.role]} ${commissionText(rule)}`)
+    .join(' + ')}`;
 }
 
 function renderServices() {
@@ -422,6 +455,7 @@ function renderServices() {
     if (service.categories && service.categories.length) {
       metaParts.push(`Filtros: ${service.categories.join(', ')}`);
     }
+    metaParts.push(serviceRolesText(service.roles));
     main.appendChild(makeEl('div', 'admin-item-meta', metaParts.join(' • ')));
 
     if (service.description) {
@@ -513,6 +547,57 @@ function getSelectedCategories() {
   );
 }
 
+function getServiceRoleRows() {
+  return Array.from(document.querySelectorAll('[data-service-role]')).map((row) => ({
+    role: row.dataset.serviceRole,
+    checkbox: row.querySelector('input[type="checkbox"]'),
+    type: row.querySelector('select'),
+    value: row.querySelector('input[type="text"]'),
+  }));
+}
+
+function syncServiceRoleRow({ checkbox, type, value }) {
+  type.disabled = !checkbox.checked;
+  value.disabled = !checkbox.checked;
+  value.placeholder = type.value === 'fixed' ? 'Ex.: R$ 25,00' : 'Ex.: 40%';
+}
+
+function fillServiceRoles(rules) {
+  getServiceRoleRows().forEach((row) => {
+    const rule = rules.find((item) => item.role === row.role);
+    row.checkbox.checked = Boolean(rule);
+    row.type.value = rule ? rule.commissionType : 'percent';
+    row.value.value = '';
+    if (rule && rule.commissionValue) {
+      row.value.value =
+        rule.commissionType === 'fixed'
+          ? centsToInput(rule.commissionValue)
+          : String(rule.commissionValue);
+    }
+    syncServiceRoleRow(row);
+  });
+}
+
+function readServiceRoles() {
+  const rules = getServiceRoleRows()
+    .filter(({ checkbox }) => checkbox.checked)
+    .map(({ role, type, value }) => {
+      const raw = value.value.trim() || '0';
+      if (type.value === 'fixed') {
+        const commissionValue = parseMoneyToCents(raw, `Repasse (${ROLE_LABELS[role]})`);
+        return { role, commissionType: 'fixed', commissionValue };
+      }
+      const commissionValue = Number(raw.replace('%', '').trim());
+      if (!Number.isInteger(commissionValue) || commissionValue < 0 || commissionValue > 100) {
+        throw new Error(`Repasse (${ROLE_LABELS[role]}): use um percentual inteiro de 0 a 100.`);
+      }
+      return { role, commissionType: 'percent', commissionValue };
+    });
+
+  if (!rules.length) throw new Error('Selecione ao menos uma função que executa o serviço.');
+  return rules;
+}
+
 function openServiceModal(service = null) {
   const isEdit = Boolean(service);
   ui.serviceModalTitle.textContent = isEdit ? 'Editar serviço' : 'Novo serviço';
@@ -529,6 +614,9 @@ function openServiceModal(service = null) {
   ui.serviceActive.checked = service ? Boolean(service.active) : true;
   ui.serviceFeatured.checked = service ? Boolean(service.featured) : false;
   ui.serviceIsTaxi.checked = service ? Boolean(service.isTaxi) : false;
+  fillServiceRoles(
+    service ? service.roles : [{ role: 'banhista', commissionType: 'percent', commissionValue: 0 }]
+  );
   showAlert(ui.serviceFormError, '');
   openModal('service-modal');
   setTimeout(() => ui.serviceName.focus(), 50);
@@ -567,6 +655,14 @@ async function handleServiceSubmit(event) {
     return;
   }
 
+  let roles;
+  try {
+    roles = readServiceRoles();
+  } catch (error) {
+    showAlert(ui.serviceFormError, error.message);
+    return;
+  }
+
   const features = ui.serviceFeatures.value
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -585,6 +681,7 @@ async function handleServiceSubmit(event) {
     isTaxi,
     active: ui.serviceActive.checked,
     sortOrder,
+    roles,
   };
 
   setBusy(ui.serviceSaveBtn, true, 'Salvando...');
@@ -606,6 +703,149 @@ async function handleServiceSubmit(event) {
 }
 
 /* --------------------------------------------------------------------------
+   Equipe
+   -------------------------------------------------------------------------- */
+
+async function loadCollaborators() {
+  showAlert(ui.collaboratorsAlert, '');
+  ui.collaboratorsList.replaceChildren(makeEl('p', 'admin-empty', 'Carregando equipe...'));
+
+  try {
+    const data = await api('/api/admin/collaborators');
+    state.collaborators = data.collaborators;
+    renderCollaborators();
+  } catch (error) {
+    if (handleAuthError(error, ui.collaboratorsAlert)) return;
+    ui.collaboratorsList.replaceChildren(
+      makeEl('p', 'admin-empty', 'Não foi possível carregar a equipe.')
+    );
+  }
+}
+
+function renderCollaborators() {
+  ui.collaboratorsList.replaceChildren();
+
+  if (!state.collaborators.length) {
+    ui.collaboratorsList.appendChild(
+      makeEl(
+        'p',
+        'admin-empty',
+        'Nenhum colaborador cadastrado. Clique em “Novo colaborador” para começar.'
+      )
+    );
+    return;
+  }
+
+  state.collaborators.forEach((collaborator) => {
+    const item = makeEl('article', `admin-item${collaborator.active ? '' : ' is-inactive'}`);
+
+    const main = makeEl('div', 'admin-item-main');
+    const title = makeEl('div', 'admin-item-title');
+    title.appendChild(makeEl('h3', '', collaborator.name));
+
+    const badges = makeEl('div', 'admin-badges');
+    if (!collaborator.active) {
+      badges.appendChild(makeEl('span', 'admin-badge admin-badge-inactive', 'Inativo'));
+    }
+    collaborator.roles.forEach((role) => {
+      badges.appendChild(makeEl('span', 'admin-badge admin-badge-featured', ROLE_LABELS[role]));
+    });
+    title.appendChild(badges);
+    main.appendChild(title);
+    main.appendChild(makeEl('div', 'admin-item-meta', collaborator.phone || 'Sem telefone'));
+    item.appendChild(main);
+
+    const actions = makeEl('div', 'admin-item-actions');
+
+    const editButton = makeEl('button', 'btn-admin btn-admin-outline', 'Editar');
+    editButton.type = 'button';
+    editButton.addEventListener('click', () => openCollaboratorModal(collaborator));
+    actions.appendChild(editButton);
+
+    const toggleButton = makeEl(
+      'button',
+      'btn-admin btn-admin-ghost',
+      collaborator.active ? 'Desativar' : 'Ativar'
+    );
+    toggleButton.type = 'button';
+    toggleButton.addEventListener('click', () =>
+      toggleCollaboratorActive(collaborator, toggleButton)
+    );
+    actions.appendChild(toggleButton);
+
+    item.appendChild(actions);
+    ui.collaboratorsList.appendChild(item);
+  });
+}
+
+function openCollaboratorModal(collaborator = null) {
+  ui.collaboratorModalTitle.textContent = collaborator ? 'Editar colaborador' : 'Novo colaborador';
+  ui.collaboratorId.value = collaborator ? String(collaborator.id) : '';
+  ui.collaboratorName.value = collaborator ? collaborator.name : '';
+  ui.collaboratorPhone.value = collaborator ? collaborator.phone : '';
+  ui.collaboratorActive.checked = collaborator ? collaborator.active : true;
+  document.querySelectorAll('input[name="collaborator-role"]').forEach((checkbox) => {
+    checkbox.checked = Boolean(collaborator && collaborator.roles.includes(checkbox.value));
+  });
+  showAlert(ui.collaboratorFormError, '');
+  openModal('collaborator-modal');
+  setTimeout(() => ui.collaboratorName.focus(), 50);
+}
+
+async function handleCollaboratorSubmit(event) {
+  event.preventDefault();
+  showAlert(ui.collaboratorFormError, '');
+
+  const id = Number(ui.collaboratorId.value);
+  const payload = {
+    name: ui.collaboratorName.value.trim(),
+    phone: ui.collaboratorPhone.value.trim(),
+    active: ui.collaboratorActive.checked,
+    roles: Array.from(document.querySelectorAll('input[name="collaborator-role"]:checked')).map(
+      (checkbox) => checkbox.value
+    ),
+  };
+
+  if (payload.name.length < 2) {
+    showAlert(ui.collaboratorFormError, 'Informe o nome do colaborador.');
+    return;
+  }
+  if (!payload.roles.length) {
+    showAlert(ui.collaboratorFormError, 'Selecione ao menos uma função.');
+    return;
+  }
+
+  setBusy(ui.collaboratorSaveBtn, true, 'Salvando...');
+  try {
+    if (id) await api(`/api/admin/collaborators/${id}`, { method: 'PUT', body: payload });
+    else await api('/api/admin/collaborators', { method: 'POST', body: payload });
+    closeModal('collaborator-modal');
+    showToast(id ? 'Colaborador atualizado.' : 'Colaborador cadastrado.');
+    await loadCollaborators();
+  } catch (error) {
+    handleAuthError(error, ui.collaboratorFormError);
+  } finally {
+    setBusy(ui.collaboratorSaveBtn, false);
+  }
+}
+
+async function toggleCollaboratorActive(collaborator, button) {
+  showAlert(ui.collaboratorsAlert, '');
+  setBusy(button, true, 'Salvando...');
+  try {
+    await api(`/api/admin/collaborators/${collaborator.id}`, {
+      method: 'PUT',
+      body: { ...collaborator, active: !collaborator.active },
+    });
+    showToast(collaborator.active ? 'Colaborador desativado.' : 'Colaborador ativado.');
+    await loadCollaborators();
+  } catch (error) {
+    setBusy(button, false);
+    handleAuthError(error, ui.collaboratorsAlert);
+  }
+}
+
+/* --------------------------------------------------------------------------
    Táxi Pet
    -------------------------------------------------------------------------- */
 
@@ -620,7 +860,8 @@ function parseMoneyToCents(raw, label) {
     .replace(/\s+/g, '');
 
   if (!text) throw new Error(`${label} é obrigatório.`);
-  if (text.includes(',')) {
+  // "1.200" é mil e duzentos; o ponto só vale como decimal em valores como "50.00".
+  if (text.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(text)) {
     text = text.replace(/\./g, '').replace(',', '.');
   }
 
@@ -821,6 +1062,18 @@ function createBookingItem(booking) {
     main.appendChild(taxi);
   }
 
+  const assignment = makeEl('div', 'booking-assignment');
+  addBookingInfo(
+    assignment,
+    'Valor final',
+    booking.priceCents === null ? 'a definir' : formatBRL(booking.priceCents)
+  );
+  booking.assignments.forEach(({ role, collaborators }) => {
+    const names = collaborators.map(({ name, amountCents }) => `${name} (${formatBRL(amountCents)})`);
+    addBookingInfo(assignment, ROLE_LABELS[role], names.join(', ') || 'a definir');
+  });
+  main.appendChild(assignment);
+
   const statusRow = makeEl('div', 'booking-status-row');
   const statusLabel = makeEl('label', '', `Status da solicitação #${booking.id}`);
   statusLabel.htmlFor = `booking-status-${booking.id}`;
@@ -836,6 +1089,11 @@ function createBookingItem(booking) {
   statusSelect.addEventListener('change', async () => {
     const previousStatus = booking.status;
     const newStatus = statusSelect.value;
+    if (newStatus === 'concluido' && !isAssigned(booking)) {
+      statusSelect.value = previousStatus;
+      openAssignmentModal(booking, { conclude: true });
+      return;
+    }
     showAlert(ui.bookingsAlert, '');
     statusSelect.disabled = true;
     try {
@@ -843,9 +1101,8 @@ function createBookingItem(booking) {
         method: 'PATCH',
         body: { status: newStatus },
       });
-      booking.status = data.booking.status;
       showToast('Status da solicitação atualizado.');
-      renderBookings();
+      updateBooking(data.booking);
     } catch (error) {
       statusSelect.value = previousStatus;
       statusSelect.disabled = false;
@@ -855,6 +1112,16 @@ function createBookingItem(booking) {
 
   statusRow.appendChild(statusLabel);
   statusRow.appendChild(statusSelect);
+  if (booking.status !== 'cancelado') {
+    const assignButton = makeEl(
+      'button',
+      'btn-admin btn-admin-outline btn-admin-sm',
+      `${isAssigned(booking) ? 'Editar' : 'Definir'} responsáveis e valor`
+    );
+    assignButton.type = 'button';
+    assignButton.addEventListener('click', () => openAssignmentModal(booking));
+    statusRow.appendChild(assignButton);
+  }
   main.appendChild(statusRow);
 
   item.appendChild(main);
@@ -870,6 +1137,358 @@ function renderBookings() {
     return;
   }
   state.bookings.forEach((booking) => ui.bookingsList.appendChild(createBookingItem(booking)));
+}
+
+function updateBooking(updated) {
+  state.bookings = state.bookings.map((booking) =>
+    booking.id === updated.id ? updated : booking
+  );
+  renderBookings();
+}
+
+/* --------------------------------------------------------------------------
+   Responsáveis e valor da solicitação
+   -------------------------------------------------------------------------- */
+
+function isAssigned(booking) {
+  return (
+    booking.priceCents !== null &&
+    booking.assignments.length > 0 &&
+    booking.assignments.every(({ collaborators }) => collaborators.length > 0)
+  );
+}
+
+function suggestPriceCents(booking) {
+  if (booking.priceCents !== null) return booking.priceCents;
+  if (booking.estimatedPriceCents !== null) return booking.estimatedPriceCents;
+  const match = String(booking.servicePriceLabel || '').match(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/);
+  if (!match) return null;
+  try {
+    return parseMoneyToCents(match[1], 'Preço do catálogo');
+  } catch {
+    return null;
+  }
+}
+
+function createRoleFieldset(booking, rule) {
+  const assignment = booking.assignments.find(({ role }) => role === rule.role);
+  const assignedIds = assignment ? assignment.collaborators.map(({ id }) => id) : [];
+  const options = state.collaborators.filter(
+    ({ id, active, roles }) => roles.includes(rule.role) && (active || assignedIds.includes(id))
+  );
+
+  const fieldset = makeEl('fieldset', 'admin-field admin-fieldset');
+  fieldset.appendChild(
+    makeEl('legend', '', `${ROLE_LABELS[rule.role]} — repasse de ${commissionText(rule)}`)
+  );
+
+  if (!options.length) {
+    fieldset.appendChild(
+      makeEl('p', 'admin-muted', `Nenhum colaborador ativo com a função ${ROLE_LABELS[rule.role]}.`)
+    );
+    const teamButton = makeEl(
+      'button',
+      'btn-admin btn-admin-outline btn-admin-sm',
+      'Ir para a aba Equipe'
+    );
+    teamButton.type = 'button';
+    teamButton.addEventListener('click', () => {
+      closeModal('booking-assignment-modal');
+      switchTab('collaborators');
+    });
+    fieldset.appendChild(teamButton);
+    return fieldset;
+  }
+
+  const list = makeEl('div', 'assignment-list');
+  options.forEach(({ id, name }) => {
+    const label = makeEl('label', 'admin-checkbox assignment-option');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = String(id);
+    checkbox.dataset.role = rule.role;
+    checkbox.checked = assignedIds.length ? assignedIds.includes(id) : options.length === 1;
+    label.appendChild(checkbox);
+    label.appendChild(makeEl('span', '', name));
+    label.appendChild(makeEl('span', 'assignment-amount'));
+    list.appendChild(label);
+  });
+  fieldset.appendChild(list);
+  return fieldset;
+}
+
+function getRoleCheckboxes(role) {
+  return Array.from(ui.bookingRoles.querySelectorAll(`input[data-role="${role}"]`));
+}
+
+/* Prévia com a mesma divisão feita pela API ao salvar. */
+function updateAssignmentPreview() {
+  const { rules } = state.assignment.booking;
+  showAlert(ui.assignmentError, '');
+  let priceCents = null;
+  try {
+    priceCents = parseMoneyToCents(ui.bookingPrice.value, 'Valor final');
+  } catch {
+    // Valor ainda incompleto: a prévia volta quando ele for válido.
+  }
+
+  let payoutsCents = 0;
+  rules.forEach((rule) => {
+    const checkboxes = getRoleCheckboxes(rule.role);
+    const selected = checkboxes
+      .filter((checkbox) => checkbox.checked)
+      .sort((a, b) => Number(a.value) - Number(b.value));
+    const commissionCents =
+      rule.commissionType === 'fixed'
+        ? Math.min(rule.commissionValue, priceCents)
+        : Math.round((priceCents * rule.commissionValue) / 100);
+
+    checkboxes.forEach((checkbox) => {
+      const position = selected.indexOf(checkbox);
+      const amountCents =
+        Math.floor(commissionCents / selected.length) +
+        (position < commissionCents % selected.length ? 1 : 0);
+      const visible = position !== -1 && priceCents !== null;
+      checkbox.closest('label').querySelector('.assignment-amount').textContent = visible
+        ? formatBRL(amountCents)
+        : '';
+    });
+    payoutsCents += commissionCents;
+  });
+
+  if (priceCents === null) {
+    ui.assignmentPreview.textContent = 'Informe o valor final para calcular os repasses.';
+  } else if (rules.every((rule) => !rule.commissionValue)) {
+    ui.assignmentPreview.textContent =
+      'O repasse deste serviço ainda está em 0%. Defina os percentuais na aba Serviços.';
+  } else {
+    ui.assignmentPreview.textContent = `Repasses: ${formatBRL(payoutsCents)} • Fica para a loja: ${formatBRL(
+      priceCents - payoutsCents
+    )}`;
+  }
+}
+
+async function openAssignmentModal(booking, { conclude = false } = {}) {
+  showAlert(ui.bookingsAlert, '');
+  try {
+    const data = await api('/api/admin/collaborators');
+    state.collaborators = data.collaborators;
+  } catch (error) {
+    handleAuthError(error, ui.bookingsAlert);
+    return;
+  }
+
+  state.assignment = { booking, conclude };
+  const priceCents = suggestPriceCents(booking);
+  ui.assignmentTitle.textContent = `Responsáveis e valor — solicitação #${booking.id}`;
+  ui.assignmentSummary.textContent = `${booking.petName} (${booking.petType}) • ${booking.tutorName} • ${booking.serviceName}`;
+  ui.bookingPrice.value = priceCents === null ? '' : centsToInput(priceCents);
+  ui.bookingPriceHint.textContent =
+    booking.estimatedPriceCents === null
+      ? `Preço no catálogo: ${booking.servicePriceLabel || 'não informado'}`
+      : `Estimativa pela rota: ${formatBRL(booking.estimatedPriceCents)}`;
+  ui.bookingRoles.replaceChildren(
+    ...booking.rules.map((rule) => createRoleFieldset(booking, rule))
+  );
+
+  const saveText = conclude ? 'Salvar e concluir' : 'Salvar';
+  ui.assignmentSaveBtn.textContent = saveText;
+  ui.assignmentSaveBtn.dataset.idleText = saveText;
+  updateAssignmentPreview();
+  openModal('booking-assignment-modal');
+  setTimeout(() => ui.bookingPrice.focus(), 50);
+}
+
+async function handleAssignmentSubmit(event) {
+  event.preventDefault();
+  showAlert(ui.assignmentError, '');
+
+  const { booking, conclude } = state.assignment;
+  const collaborators = {};
+  let priceCents;
+  try {
+    priceCents = parseMoneyToCents(ui.bookingPrice.value, 'Valor final');
+    booking.rules.forEach(({ role }) => {
+      collaborators[role] = getRoleCheckboxes(role)
+        .filter((checkbox) => checkbox.checked)
+        .map((checkbox) => Number(checkbox.value));
+      if (!collaborators[role].length) {
+        throw new Error(`Selecione ao menos um responsável: ${ROLE_LABELS[role]}.`);
+      }
+    });
+  } catch (error) {
+    showAlert(ui.assignmentError, error.message);
+    return;
+  }
+
+  setBusy(ui.assignmentSaveBtn, true, 'Salvando...');
+  try {
+    let data = await api(`/api/admin/bookings/${booking.id}/assignment`, {
+      method: 'PUT',
+      body: { priceCents, collaborators },
+    });
+    updateBooking(data.booking);
+    if (conclude) {
+      data = await api(`/api/admin/bookings/${booking.id}`, {
+        method: 'PATCH',
+        body: { status: 'concluido' },
+      });
+      updateBooking(data.booking);
+    }
+    closeModal('booking-assignment-modal');
+    showToast(conclude ? 'Solicitação concluída.' : 'Responsáveis e valor salvos.');
+  } catch (error) {
+    handleAuthError(error, ui.assignmentError);
+  } finally {
+    setBusy(ui.assignmentSaveBtn, false);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Financeiro
+   -------------------------------------------------------------------------- */
+
+let financeRequestId = 0;
+
+async function loadFinance() {
+  const params = new URLSearchParams({ period: ui.financePeriod.value });
+  if (ui.financePeriod.value === 'custom') {
+    params.set('from', ui.financeFrom.value);
+    params.set('to', ui.financeTo.value);
+  }
+
+  financeRequestId += 1;
+  const requestId = financeRequestId;
+  showAlert(ui.financeAlert, '');
+  ui.financeContent.replaceChildren(makeEl('p', 'admin-empty', 'Carregando relatório...'));
+
+  try {
+    const data = await api(`/api/admin/finance?${params}`);
+    // Ignora a resposta se outro período foi escolhido enquanto esta carregava.
+    if (requestId !== financeRequestId) return;
+    state.finance = data;
+    renderFinance();
+  } catch (error) {
+    if (requestId !== financeRequestId) return;
+    if (handleAuthError(error, ui.financeAlert)) return;
+    ui.financeContent.replaceChildren(
+      makeEl('p', 'admin-empty', 'Não foi possível carregar o relatório.')
+    );
+  }
+}
+
+function handleFinancePeriodChange() {
+  const isCustom = ui.financePeriod.value === 'custom';
+  ui.financeCustomForm.hidden = !isCustom;
+  if (!isCustom) {
+    loadFinance();
+    return;
+  }
+  if (state.finance) {
+    ui.financeFrom.value = state.finance.from;
+    ui.financeTo.value = state.finance.to;
+  }
+  ui.financeFrom.focus();
+}
+
+function formatDate(dateText) {
+  return dateText.split('-').reverse().join('/');
+}
+
+function createFinanceTable(columns, rows, footer) {
+  const table = makeEl('table', 'finance-table');
+  const appendRow = (section, cells, tag) => {
+    const row = section.appendChild(document.createElement('tr'));
+    cells.forEach((text, index) => {
+      const cell = makeEl(tag, columns[index].number ? 'is-number' : '', text);
+      if (tag === 'th') cell.scope = 'col';
+      row.appendChild(cell);
+    });
+  };
+
+  appendRow(table.createTHead(), columns.map(({ label }) => label), 'th');
+  const body = table.createTBody();
+  rows.forEach((cells) => appendRow(body, cells, 'td'));
+  appendRow(table.createTFoot(), footer, 'td');
+
+  const wrapper = makeEl('div', 'finance-table-wrap');
+  wrapper.appendChild(table);
+  return wrapper;
+}
+
+function renderFinance() {
+  const { from, to, totals, collaborators, bookings } = state.finance;
+  const period = from === to ? formatDate(from) : `${formatDate(from)} a ${formatDate(to)}`;
+  ui.financeContent.replaceChildren(makeEl('p', 'admin-muted', `Período: ${period}`));
+
+  if (!bookings.length) {
+    ui.financeContent.appendChild(
+      makeEl('p', 'admin-empty', 'Nenhum atendimento concluído neste período.')
+    );
+    return;
+  }
+
+  const cards = makeEl('div', 'finance-cards');
+  [
+    ['Atendimentos concluídos', String(totals.bookingsCount)],
+    ['Receita', formatBRL(totals.revenueCents)],
+    ['Repasses', formatBRL(totals.payoutsCents)],
+    ['Fica para a loja', formatBRL(totals.revenueCents - totals.payoutsCents)],
+  ].forEach(([label, value]) => {
+    const card = makeEl('div', 'finance-card');
+    card.appendChild(makeEl('span', '', label));
+    card.appendChild(makeEl('strong', '', value));
+    cards.appendChild(card);
+  });
+  ui.financeContent.appendChild(cards);
+
+  const roles = Object.keys(ROLE_LABELS);
+  ui.financeContent.appendChild(makeEl('h3', '', 'Total a pagar por colaborador'));
+  ui.financeContent.appendChild(
+    createFinanceTable(
+      [
+        { label: 'Colaborador' },
+        { label: 'Total a pagar', number: true },
+        { label: 'Atendimentos', number: true },
+        ...roles.map((role) => ({ label: ROLE_LABELS[role], number: true })),
+      ],
+      collaborators.map((collaborator) => [
+        collaborator.active ? collaborator.name : `${collaborator.name} (inativo)`,
+        formatBRL(collaborator.totalCents),
+        String(collaborator.bookingsCount),
+        ...roles.map((role) => formatBRL(collaborator.byRole[role])),
+      ]),
+      [
+        'Total',
+        formatBRL(totals.payoutsCents),
+        '',
+        ...roles.map((role) => formatBRL(totals.byRole[role])),
+      ]
+    )
+  );
+
+  ui.financeContent.appendChild(makeEl('h3', '', 'Atendimentos do período'));
+  ui.financeContent.appendChild(
+    createFinanceTable(
+      [
+        { label: 'Conclusão' },
+        { label: 'Solicitação' },
+        { label: 'Serviço' },
+        { label: 'Repasses' },
+        { label: 'Valor final', number: true },
+      ],
+      bookings.map((booking) => [
+        formatDateTime(booking.completedAt),
+        `#${booking.id} — ${booking.petName} (${booking.tutorName})`,
+        booking.serviceName,
+        booking.payouts
+          .map(({ name, amountCents }) => `${name}: ${formatBRL(amountCents)}`)
+          .join(' • ') || 'Sem responsável',
+        formatBRL(booking.priceCents),
+      ]),
+      ['Total', '', '', formatBRL(totals.payoutsCents), formatBRL(totals.revenueCents)]
+    )
+  );
 }
 
 /* --------------------------------------------------------------------------
@@ -915,6 +1534,19 @@ function cacheUiElements() {
   ui.serviceFormError = document.getElementById('service-form-error');
   ui.serviceSaveBtn = document.getElementById('service-save-btn');
 
+  ui.collaboratorsAlert = document.getElementById('collaborators-alert');
+  ui.collaboratorsList = document.getElementById('collaborators-list');
+
+  ui.collaboratorModal = document.getElementById('collaborator-modal');
+  ui.collaboratorModalTitle = document.getElementById('collaborator-modal-title');
+  ui.collaboratorForm = document.getElementById('collaborator-form');
+  ui.collaboratorId = document.getElementById('collaborator-id');
+  ui.collaboratorName = document.getElementById('collaborator-name');
+  ui.collaboratorPhone = document.getElementById('collaborator-phone');
+  ui.collaboratorActive = document.getElementById('collaborator-active');
+  ui.collaboratorFormError = document.getElementById('collaborator-form-error');
+  ui.collaboratorSaveBtn = document.getElementById('collaborator-save-btn');
+
   ui.taxiSettingsForm = document.getElementById('taxi-settings-form');
   ui.taxiOriginAddress = document.getElementById('taxi-origin-address');
   ui.taxiOriginResolved = document.getElementById('taxi-origin-resolved');
@@ -930,6 +1562,24 @@ function cacheUiElements() {
   ui.bookingsAlert = document.getElementById('bookings-alert');
   ui.bookingsList = document.getElementById('bookings-list');
   ui.refreshBookingsBtn = document.getElementById('refresh-bookings-btn');
+
+  ui.assignmentModal = document.getElementById('booking-assignment-modal');
+  ui.assignmentTitle = document.getElementById('booking-assignment-title');
+  ui.assignmentForm = document.getElementById('booking-assignment-form');
+  ui.assignmentSummary = document.getElementById('booking-assignment-summary');
+  ui.bookingPrice = document.getElementById('booking-price');
+  ui.bookingPriceHint = document.getElementById('booking-price-hint');
+  ui.bookingRoles = document.getElementById('booking-roles');
+  ui.assignmentPreview = document.getElementById('booking-assignment-preview');
+  ui.assignmentError = document.getElementById('booking-assignment-error');
+  ui.assignmentSaveBtn = document.getElementById('booking-assignment-save-btn');
+
+  ui.financePeriod = document.getElementById('finance-period');
+  ui.financeCustomForm = document.getElementById('finance-custom-form');
+  ui.financeFrom = document.getElementById('finance-from');
+  ui.financeTo = document.getElementById('finance-to');
+  ui.financeAlert = document.getElementById('finance-alert');
+  ui.financeContent = document.getElementById('finance-content');
 
   ui.passwordModal = document.getElementById('password-modal');
   ui.changePasswordForm = document.getElementById('change-password-form');
@@ -960,28 +1610,51 @@ function bindEvents() {
         'input[name="service-category"][value="taxi"]'
       );
       if (taxiCheckbox) taxiCheckbox.checked = true;
+      fillServiceRoles([{ role: 'motorista', commissionType: 'percent', commissionValue: 0 }]);
     }
   });
+  getServiceRoleRows().forEach((row) => {
+    row.checkbox.addEventListener('change', () => syncServiceRoleRow(row));
+    row.type.addEventListener('change', () => {
+      row.value.value = '';
+      syncServiceRoleRow(row);
+    });
+  });
 
-  document.getElementById('service-modal-close').addEventListener('click', () => closeModal('service-modal'));
-  document.getElementById('service-modal-cancel').addEventListener('click', () => closeModal('service-modal'));
-  document.getElementById('password-modal-close').addEventListener('click', () => closeModal('password-modal'));
-  document.getElementById('password-modal-cancel').addEventListener('click', () => closeModal('password-modal'));
+  document
+    .getElementById('new-collaborator-btn')
+    .addEventListener('click', () => openCollaboratorModal(null));
+  ui.collaboratorForm.addEventListener('submit', handleCollaboratorSubmit);
 
-  [ui.serviceModal, ui.passwordModal].forEach((backdrop) => {
+  getModals().forEach((backdrop) => {
+    const close = () => closeModal(backdrop.id);
+    document.getElementById(`${backdrop.id}-close`).addEventListener('click', close);
+    document.getElementById(`${backdrop.id}-cancel`).addEventListener('click', close);
     backdrop.addEventListener('click', (event) => {
-      if (event.target === backdrop) closeModal(backdrop.id);
+      if (event.target === backdrop) close();
     });
   });
 
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    if (ui.serviceModal && !ui.serviceModal.hidden) closeModal('service-modal');
-    if (ui.passwordModal && !ui.passwordModal.hidden) closeModal('password-modal');
+    getModals()
+      .filter((modal) => !modal.hidden)
+      .forEach((modal) => closeModal(modal.id));
   });
 
   ui.taxiSettingsForm.addEventListener('submit', handleTaxiSettingsSubmit);
   ui.refreshBookingsBtn.addEventListener('click', loadBookings);
+
+  ui.assignmentForm.addEventListener('submit', handleAssignmentSubmit);
+  ui.bookingPrice.addEventListener('input', updateAssignmentPreview);
+  ui.bookingRoles.addEventListener('change', updateAssignmentPreview);
+
+  ui.financePeriod.addEventListener('change', handleFinancePeriodChange);
+  ui.financeCustomForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    loadFinance();
+  });
+  document.getElementById('refresh-finance-btn').addEventListener('click', loadFinance);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
