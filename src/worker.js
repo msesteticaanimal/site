@@ -4,11 +4,16 @@
    ========================================================================== */
 
 const SESSION_COOKIE = 'ms_admin_session';
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOGIN_ATTEMPTS = 5;
+const MAX_LOGIN_ATTEMPTS_PER_IP = 10;
 // Limite do WebCrypto no runtime do Cloudflare Workers: 100.000 iterações.
 const PBKDF2_ITERATIONS = 100000;
+const DUMMY_PASSWORD_SALT = 'AAAAAAAAAAAAAAAAAAAAAA==';
+const DUMMY_PASSWORD_HASH = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+const TOTP_PERIOD_SECONDS = 30;
+const TOTP_WINDOW = 1;
 
 const ALLOWED_CATEGORIES = ['banho', 'tosa', 'higiene', 'taxi'];
 const BOOKING_STATUSES = [
@@ -1304,6 +1309,109 @@ function safeEqual(a, b) {
   return diff === 0;
 }
 
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+function base32Encode(bytes) {
+  let bits = 0;
+  let value = 0;
+  let output = '';
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  return output;
+}
+
+function base32Decode(text) {
+  const clean = String(text || '')
+    .toUpperCase()
+    .replace(/[^A-Z2-7]/g, '');
+  if (!clean) return null;
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const char of clean) {
+    const index = BASE32_ALPHABET.indexOf(char);
+    if (index < 0) return null;
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+function generateTotpSecret() {
+  return base32Encode(crypto.getRandomValues(new Uint8Array(20)));
+}
+
+function buildTotpUri(secret, email) {
+  const issuer = 'MS Estética Animal';
+  const label = encodeURIComponent(`${issuer}:${email}`);
+  return `otpauth://totp/${label}?secret=${encodeURIComponent(
+    secret
+  )}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=${TOTP_PERIOD_SECONDS}`;
+}
+
+async function computeTotpCode(secret, step) {
+  const keyBytes = base32Decode(secret);
+  if (!keyBytes || !keyBytes.length) return '';
+  const counter = new ArrayBuffer(8);
+  const view = new DataView(counter);
+  view.setUint32(0, Math.floor(step / 0x100000000));
+  view.setUint32(4, step >>> 0);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'HMAC', hash: 'SHA-1' },
+    false,
+    ['sign']
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, counter));
+  const offset = signature[signature.length - 1] & 0x0f;
+  const binary =
+    ((signature[offset] & 0x7f) << 24) |
+    (signature[offset + 1] << 16) |
+    (signature[offset + 2] << 8) |
+    signature[offset + 3];
+  return String((binary >>> 0) % 1000000).padStart(6, '0');
+}
+
+async function verifyTotpCode(secret, rawCode, lastUsedStep = 0, nowMs = Date.now()) {
+  const code = String(rawCode ?? '').replace(/\D/g, '');
+  if (!/^\d{6}$/.test(code) || !secret) return { valid: false, step: 0 };
+  const currentStep = Math.floor(nowMs / 1000 / TOTP_PERIOD_SECONDS);
+  for (let delta = -TOTP_WINDOW; delta <= TOTP_WINDOW; delta += 1) {
+    const step = currentStep + delta;
+    if (step <= 0 || step <= lastUsedStep) continue;
+    const expected = await computeTotpCode(secret, step);
+    if (expected && safeEqual(expected, code)) return { valid: true, step };
+  }
+  return { valid: false, step: 0 };
+}
+
+async function createAdminSessionCookie(env, request, url, admin, ip) {
+  await env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(Date.now()).run();
+  const token = randomBase64Url(32);
+  const tokenHash = await sha256Hex(token);
+  const userAgent = (request.headers.get('User-Agent') || '').slice(0, 250);
+  const ipHash = await sha256Hex(ip);
+  await env.DB.prepare(
+    `INSERT INTO sessions (token_hash, admin_id, expires_at, user_agent, ip_hash, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+    .bind(tokenHash, admin.id, Date.now() + SESSION_TTL_MS, userAgent, ipHash, nowIso())
+    .run();
+  return sessionCookie(token, url);
+}
+
 function getCookie(request, name) {
   const header = request.headers.get('Cookie') || '';
   for (const part of header.split(';')) {
@@ -1404,6 +1512,24 @@ async function recordLoginFailure(env, key) {
       .bind(key)
       .run();
   }
+}
+
+function loginAttemptBlocked(attempt, maxAttempts) {
+  return Boolean(
+    attempt &&
+      attempt.attempts >= maxAttempts &&
+      Date.now() - attempt.window_start < LOGIN_WINDOW_MS
+  );
+}
+
+async function recordLoginFailures(env, keys) {
+  await Promise.all(keys.map((key) => recordLoginFailure(env, key)));
+}
+
+async function clearLoginFailures(env, keys) {
+  await Promise.all(
+    keys.map((key) => env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(key).run())
+  );
 }
 
 /* --------------------------------------------------------------------------
@@ -3056,13 +3182,16 @@ async function handleAdminLogin(request, env, url) {
     throw new HttpError(400, 'Senha inválida.');
   }
 
-  const ip = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'local';
-  const rateKey = await sha256Hex(`${ip}|${email}`);
-  const attempt = await getLoginAttempt(env, rateKey);
+  const ip = clientIp(request);
+  const emailRateKey = await sha256Hex(`${ip}|${email}`);
+  const ipRateKey = await sha256Hex(`login-ip|${ip}`);
+  const [attempt, ipAttempt] = await Promise.all([
+    getLoginAttempt(env, emailRateKey),
+    getLoginAttempt(env, ipRateKey),
+  ]);
   if (
-    attempt &&
-    attempt.attempts >= MAX_LOGIN_ATTEMPTS &&
-    Date.now() - attempt.window_start < LOGIN_WINDOW_MS
+    loginAttemptBlocked(attempt, MAX_LOGIN_ATTEMPTS) ||
+    loginAttemptBlocked(ipAttempt, MAX_LOGIN_ATTEMPTS_PER_IP)
   ) {
     throw new HttpError(
       429,
@@ -3074,32 +3203,61 @@ async function handleAdminLogin(request, env, url) {
   await verifyTurnstile(env, request, body.turnstileToken);
 
   const admin = await env.DB.prepare('SELECT * FROM admins WHERE email = ?').bind(email).first();
-  if (!admin) {
-    await recordLoginFailure(env, rateKey);
+  const hash = await hashPassword(
+    password,
+    admin ? admin.password_salt : DUMMY_PASSWORD_SALT,
+    admin ? admin.password_iterations : PBKDF2_ITERATIONS
+  );
+  const passwordMatches = Boolean(admin && safeEqual(hash, admin.password_hash));
+  if (!admin) safeEqual(hash, DUMMY_PASSWORD_HASH);
+  if (!passwordMatches) {
+    await recordLoginFailures(env, [emailRateKey, ipRateKey]);
     throw new HttpError(401, 'E-mail ou senha inválidos.', 'INVALID_CREDENTIALS');
   }
 
-  const hash = await hashPassword(password, admin.password_salt, admin.password_iterations);
-  if (!safeEqual(hash, admin.password_hash)) {
-    await recordLoginFailure(env, rateKey);
-    throw new HttpError(401, 'E-mail ou senha inválidos.', 'INVALID_CREDENTIALS');
+  if (admin.totp_enabled) {
+    const totpCode = typeof body.totpCode === 'string' ? body.totpCode.trim() : '';
+    if (!totpCode) {
+      throw new HttpError(
+        401,
+        'Informe o código de verificação em duas etapas.',
+        'TOTP_REQUIRED'
+      );
+    }
+    const verification = await verifyTotpCode(
+      admin.totp_secret,
+      totpCode,
+      Number(admin.totp_last_step) || 0
+    );
+    if (!verification.valid) {
+      await recordLoginFailures(env, [emailRateKey, ipRateKey]);
+      throw new HttpError(401, 'Código de autenticação inválido.', 'TOTP_INVALID');
+    }
+    await env.DB.prepare('UPDATE admins SET totp_last_step = ?, updated_at = ? WHERE id = ?')
+      .bind(verification.step, nowIso(), admin.id)
+      .run();
+  } else {
+    const secret = generateTotpSecret();
+    await env.DB.prepare(
+      `UPDATE admins
+          SET totp_secret = ?, totp_enabled = 0, totp_last_step = 0, updated_at = ?
+        WHERE id = ?`
+    )
+      .bind(secret, nowIso(), admin.id)
+      .run();
+    await clearLoginFailures(env, [emailRateKey, ipRateKey]);
+    return json({
+      ok: true,
+      twoFactorSetupRequired: true,
+      totp: {
+        secret,
+        otpauthUrl: buildTotpUri(secret, admin.email),
+      },
+    });
   }
 
-  await env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(rateKey).run();
-  await env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(Date.now()).run();
-
-  const token = randomBase64Url(32);
-  const tokenHash = await sha256Hex(token);
-  const userAgent = (request.headers.get('User-Agent') || '').slice(0, 250);
-  const ipHash = await sha256Hex(ip);
-
-  await env.DB.prepare(
-    `INSERT INTO sessions (token_hash, admin_id, expires_at, user_agent, ip_hash, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  )
-    .bind(tokenHash, admin.id, Date.now() + SESSION_TTL_MS, userAgent, ipHash, nowIso())
-    .run();
-
+  await clearLoginFailures(env, [emailRateKey, ipRateKey]);
+  const cookie = await createAdminSessionCookie(env, request, url, admin, ip);
   return json(
     {
       ok: true,
@@ -3110,7 +3268,95 @@ async function handleAdminLogin(request, env, url) {
       },
     },
     200,
-    { 'Set-Cookie': sessionCookie(token, url) }
+    { 'Set-Cookie': cookie }
+  );
+}
+
+async function handleAdmin2faActivate(request, env, url) {
+  assertSameOrigin(request, url);
+  const body = await readJsonBody(request);
+  const email = cleanText(body.email, 'E-mail', { required: true, max: 254 }).toLowerCase();
+  const password = typeof body.password === 'string' ? body.password : '';
+  const code = String(body.code ?? '').replace(/\D/g, '');
+  if (!email || !password) {
+    throw new HttpError(400, 'Informe e-mail e senha.');
+  }
+  if (password.length > 200) {
+    throw new HttpError(400, 'Senha inválida.');
+  }
+  if (!/^\d{6}$/.test(code)) {
+    throw new HttpError(400, 'Informe o código de 6 dígitos do aplicativo autenticador.', 'TOTP_INVALID');
+  }
+
+  const ip = clientIp(request);
+  const emailRateKey = await sha256Hex(`${ip}|${email}`);
+  const ipRateKey = await sha256Hex(`login-ip|${ip}`);
+  const [attempt, ipAttempt] = await Promise.all([
+    getLoginAttempt(env, emailRateKey),
+    getLoginAttempt(env, ipRateKey),
+  ]);
+  if (
+    loginAttemptBlocked(attempt, MAX_LOGIN_ATTEMPTS) ||
+    loginAttemptBlocked(ipAttempt, MAX_LOGIN_ATTEMPTS_PER_IP)
+  ) {
+    throw new HttpError(
+      429,
+      'Muitas tentativas de login. Aguarde 15 minutos e tente novamente.',
+      'RATE_LIMITED'
+    );
+  }
+
+  const admin = await env.DB.prepare('SELECT * FROM admins WHERE email = ?').bind(email).first();
+  const hash = await hashPassword(
+    password,
+    admin ? admin.password_salt : DUMMY_PASSWORD_SALT,
+    admin ? admin.password_iterations : PBKDF2_ITERATIONS
+  );
+  const passwordMatches = Boolean(admin && safeEqual(hash, admin.password_hash));
+  if (!admin) safeEqual(hash, DUMMY_PASSWORD_HASH);
+  if (!passwordMatches) {
+    await recordLoginFailures(env, [emailRateKey, ipRateKey]);
+    throw new HttpError(401, 'E-mail ou senha inválidos.', 'INVALID_CREDENTIALS');
+  }
+  if (admin.totp_enabled) {
+    throw new HttpError(409, 'A verificação em duas etapas já está ativa.', 'TOTP_ALREADY_ENABLED');
+  }
+  if (!admin.totp_secret) {
+    throw new HttpError(
+      400,
+      'Solicite o login novamente para gerar o código de configuração.',
+      'TOTP_SETUP_REQUIRED'
+    );
+  }
+
+  const verification = await verifyTotpCode(admin.totp_secret, code, 0);
+  if (!verification.valid) {
+    await recordLoginFailures(env, [emailRateKey, ipRateKey]);
+    throw new HttpError(400, 'Código de autenticação inválido.', 'TOTP_INVALID');
+  }
+
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE admins
+          SET totp_enabled = 1, totp_last_step = ?, updated_at = ?
+        WHERE id = ?`
+    ).bind(verification.step, nowIso(), admin.id),
+    env.DB.prepare('DELETE FROM sessions WHERE admin_id = ?').bind(admin.id),
+    env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(emailRateKey),
+    env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(ipRateKey),
+  ]);
+  const cookie = await createAdminSessionCookie(env, request, url, admin, ip);
+  return json(
+    {
+      ok: true,
+      admin: {
+        id: admin.id,
+        email: admin.email,
+        mustChangePassword: Boolean(admin.must_change_password),
+      },
+    },
+    200,
+    { 'Set-Cookie': cookie }
   );
 }
 
@@ -3974,6 +4220,9 @@ async function handleApi(request, env, url) {
     }
     if (path === '/api/admin/change-password' && method === 'POST') {
       return await handleAdminChangePassword(request, env, url);
+    }
+    if (path === '/api/admin/2fa/activate' && method === 'POST') {
+      return await handleAdmin2faActivate(request, env, url);
     }
 
     // Demais rotas administrativas exigem sessão ativa e senha alterada

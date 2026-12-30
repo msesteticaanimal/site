@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { getPlatformProxy } from 'wrangler';
@@ -24,6 +24,12 @@ async function applyMigrations(filter) {
 }
 
 let testIpCounter = 10;
+let helperIpCounter = 0;
+
+function uniqueIp() {
+  helperIpCounter += 1;
+  return `192.0.2.${helperIpCounter}`;
+}
 
 async function call(method, path, body, { authenticated = true, ip } = {}) {
   const headers = { Origin: ORIGIN, 'CF-Connecting-IP': ip || `203.0.113.${testIpCounter++ % 240}` };
@@ -115,6 +121,32 @@ const amounts = (booking) =>
     role,
     ...collaborators.map(({ name, amountCents }) => `${name}:${amountCents}`),
   ]);
+
+function base32ToBuffer(secret) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const clean = String(secret).toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const char of clean) {
+    value = (value << 5) | alphabet.indexOf(char);
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function totpCodeFor(secret, step = Math.floor(Date.now() / 1000 / 30)) {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const digest = createHmac('sha1', base32ToBuffer(secret)).update(counter).digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const binary = digest.readUInt32BE(offset) & 0x7fffffff;
+  return String(binary % 1000000).padStart(6, '0');
+}
 
 /* Move a conclusão para uma data isolada, para os relatórios não se misturarem. */
 async function concludeAt(booking, completedAt) {
@@ -599,6 +631,113 @@ test('painel filtra solicitações por status', async () => {
 
   const invalid = await call('GET', '/api/admin/bookings?status=invalido');
   assert.equal(invalid.status, 400);
+});
+
+test('login administrativo ativa e exige 2FA TOTP, sessão de 12h e limite global por IP', async () => {
+  const email = 'twofa@teste.local';
+  const password = 'SenhaForte123';
+  const salt = randomBytes(16);
+  const hash = pbkdf2Sync(password, salt, 100000, 32, 'sha256').toString('base64');
+  await db
+    .prepare(
+      `INSERT INTO admins (id, email, password_hash, password_salt, password_iterations, must_change_password)
+       VALUES (10, ?, ?, ?, 100000, 0)`
+    )
+    .bind(email, hash, salt.toString('base64'))
+    .run();
+
+  const setup = await call(
+    'POST',
+    '/api/admin/login',
+    { email, password },
+    { authenticated: false, ip: uniqueIp() }
+  );
+  assert.equal(setup.status, 200, setup.error);
+  assert.equal(setup.twoFactorSetupRequired, true);
+  assert.ok(setup.totp && setup.totp.secret);
+  assert.match(setup.totp.otpauthUrl, /^otpauth:\/\/totp\//);
+
+  const secret = setup.totp.secret;
+  const step = Math.floor(Date.now() / 1000 / 30);
+  const activateIp = uniqueIp();
+  const activateResponse = await worker.fetch(
+    new Request(`${ORIGIN}/api/admin/2fa/activate`, {
+      method: 'POST',
+      headers: {
+        Origin: ORIGIN,
+        'CF-Connecting-IP': activateIp,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ email, password, code: totpCodeFor(secret, step) }),
+    }),
+    { DB: db }
+  );
+  assert.equal(activateResponse.status, 200);
+  const activateData = await activateResponse.json();
+  assert.equal(activateData.ok, true);
+  assert.equal(activateData.admin.email, email);
+  const setCookie = activateResponse.headers.get('set-cookie') || '';
+  assert.match(setCookie, /ms_admin_session=/);
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /SameSite=Strict/);
+  assert.match(setCookie, /Max-Age=43200/);
+
+  const withoutCode = await call(
+    'POST',
+    '/api/admin/login',
+    { email, password },
+    { authenticated: false, ip: uniqueIp() }
+  );
+  assert.equal(withoutCode.status, 401);
+  assert.equal(withoutCode.code, 'TOTP_REQUIRED');
+
+  const wrongCode = await call(
+    'POST',
+    '/api/admin/login',
+    { email, password, totpCode: '000000' === totpCodeFor(secret, step + 1) ? '111111' : '000000' },
+    { authenticated: false, ip: uniqueIp() }
+  );
+  assert.equal(wrongCode.status, 401);
+  assert.equal(wrongCode.code, 'TOTP_INVALID');
+
+  const nextCode = totpCodeFor(secret, step + 1);
+  const withCode = await call(
+    'POST',
+    '/api/admin/login',
+    { email, password, totpCode: nextCode },
+    { authenticated: false, ip: uniqueIp() }
+  );
+  assert.equal(withCode.status, 200, withCode.error);
+  assert.equal(withCode.admin.email, email);
+
+  const replay = await call(
+    'POST',
+    '/api/admin/login',
+    { email, password, totpCode: nextCode },
+    { authenticated: false, ip: uniqueIp() }
+  );
+  assert.equal(replay.status, 401);
+  assert.equal(replay.code, 'TOTP_INVALID');
+
+  const globalIp = '198.51.100.250';
+  for (let attempt = 1; attempt <= 10; attempt += 1) {
+    const result = await call(
+      'POST',
+      '/api/admin/login',
+      { email: `desconhecido${attempt}@teste.local`, password: 'senha-errada' },
+      { authenticated: false, ip: globalIp }
+    );
+    assert.equal(result.status, 401);
+    assert.equal(result.code, 'INVALID_CREDENTIALS');
+  }
+  const blockedIp = await call(
+    'POST',
+    '/api/admin/login',
+    { email: 'outro@teste.local', password: 'senha-errada' },
+    { authenticated: false, ip: globalIp }
+  );
+  assert.equal(blockedIp.status, 429);
+  assert.equal(blockedIp.code, 'RATE_LIMITED');
 });
 
 test('solicitação aguardando confirmação gera mensagem ao cliente e não envia ao motorista sem táxi', async () => {

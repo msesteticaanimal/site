@@ -18,6 +18,8 @@ const state = {
   turnstileWidgetId: null,
   turnstileToken: '',
   turnstileInitPromise: null,
+  twoFactorMode: '',
+  twoFactorSetup: null,
 };
 
 const WEEKDAY_NAMES = [
@@ -456,6 +458,60 @@ async function bootstrap() {
   }
 }
 
+function setLoginButtonText(text) {
+  if (!ui.loginSubmit) return;
+  ui.loginSubmit.dataset.idleText = text;
+  ui.loginSubmit.textContent = text;
+}
+
+function resetTwoFactorUI() {
+  state.twoFactorMode = '';
+  state.twoFactorSetup = null;
+  if (ui.loginTotpField) ui.loginTotpField.hidden = true;
+  if (ui.login2faSetup) ui.login2faSetup.hidden = true;
+  if (ui.loginTotpCode) ui.loginTotpCode.value = '';
+  if (ui.login2faSecret) ui.login2faSecret.textContent = '';
+  if (ui.login2faLink) ui.login2faLink.href = '#';
+  if (ui.loginTurnstileContainer && state.turnstileSiteKey) {
+    ui.loginTurnstileContainer.hidden = false;
+  }
+  setLoginButtonText('Entrar no painel');
+}
+
+function showTwoFactorSetup(totp) {
+  state.twoFactorMode = 'setup';
+  state.twoFactorSetup = totp;
+  if (ui.loginTotpField) ui.loginTotpField.hidden = false;
+  if (ui.login2faSetup) ui.login2faSetup.hidden = false;
+  if (ui.login2faSecret) {
+    ui.login2faSecret.textContent = String(totp.secret || '')
+      .replace(/(.{4})/g, '$1 ')
+      .trim();
+  }
+  if (ui.login2faLink) ui.login2faLink.href = totp.otpauthUrl || '#';
+  if (ui.loginTurnstileContainer) ui.loginTurnstileContainer.hidden = true;
+  if (ui.loginTotpCode) {
+    ui.loginTotpCode.value = '';
+    setTimeout(() => ui.loginTotpCode.focus(), 50);
+  }
+  setLoginButtonText('Ativar 2FA e entrar');
+}
+
+function showTwoFactorVerify() {
+  state.twoFactorMode = 'verify';
+  state.twoFactorSetup = null;
+  if (ui.loginTotpField) ui.loginTotpField.hidden = false;
+  if (ui.login2faSetup) ui.login2faSetup.hidden = true;
+  if (ui.loginTurnstileContainer && state.turnstileSiteKey) {
+    ui.loginTurnstileContainer.hidden = false;
+  }
+  if (ui.loginTotpCode) {
+    ui.loginTotpCode.value = '';
+    setTimeout(() => ui.loginTotpCode.focus(), 50);
+  }
+  setLoginButtonText('Confirmar código e entrar');
+}
+
 async function handleLoginSubmit(event) {
   event.preventDefault();
   showAlert(ui.loginError, '');
@@ -466,6 +522,40 @@ async function handleLoginSubmit(event) {
     showAlert(ui.loginError, 'Informe e-mail e senha.');
     return;
   }
+  const totpCode = ui.loginTotpCode ? ui.loginTotpCode.value.replace(/\D/g, '') : '';
+
+  if (state.twoFactorMode === 'setup') {
+    if (!/^\d{6}$/.test(totpCode)) {
+      showAlert(ui.loginError, 'Informe o código de 6 dígitos gerado pelo aplicativo autenticador.');
+      if (ui.loginTotpCode) ui.loginTotpCode.focus();
+      return;
+    }
+    setBusy(ui.loginSubmit, true, 'Ativando 2FA...');
+    try {
+      const data = await api('/api/admin/2fa/activate', {
+        method: 'POST',
+        body: { email, password, code: totpCode },
+      });
+      state.admin = data.admin;
+      state.loginPassword = password;
+      ui.loginForm.reset();
+      resetTwoFactorUI();
+      resetAdminTurnstile();
+      onAuthenticated();
+    } catch (error) {
+      showAlert(ui.loginError, error.message);
+    } finally {
+      setBusy(ui.loginSubmit, false);
+    }
+    return;
+  }
+
+  if (state.twoFactorMode === 'verify' && !/^\d{6}$/.test(totpCode)) {
+    showAlert(ui.loginError, 'Informe o código de 6 dígitos do aplicativo autenticador.');
+    if (ui.loginTotpCode) ui.loginTotpCode.focus();
+    return;
+  }
+
   if (state.turnstileInitPromise) await state.turnstileInitPromise;
   const turnstileToken = getAdminTurnstileToken();
   if (state.turnstileSiteKey && !turnstileToken) {
@@ -477,14 +567,35 @@ async function handleLoginSubmit(event) {
   try {
     const data = await api('/api/admin/login', {
       method: 'POST',
-      body: { email, password, turnstileToken },
+      body: {
+        email,
+        password,
+        turnstileToken,
+        totpCode: state.twoFactorMode === 'verify' ? totpCode : '',
+      },
     });
+    if (data.twoFactorSetupRequired && data.totp) {
+      resetAdminTurnstile();
+      showTwoFactorSetup(data.totp);
+      showAlert(ui.loginError, '');
+      return;
+    }
     state.admin = data.admin;
     state.loginPassword = password;
     ui.loginForm.reset();
+    resetTwoFactorUI();
     resetAdminTurnstile();
     onAuthenticated();
   } catch (error) {
+    if (error.code === 'TOTP_REQUIRED') {
+      resetAdminTurnstile();
+      showTwoFactorVerify();
+      showAlert(
+        ui.loginError,
+        'Digite o código de 6 dígitos do aplicativo autenticador para concluir o login.'
+      );
+      return;
+    }
     resetAdminTurnstile();
     showAlert(ui.loginError, error.message);
   } finally {
@@ -588,6 +699,7 @@ async function handleLogout() {
   state.assignment = null;
   state.finance = null;
   resetAdminTurnstile();
+  resetTwoFactorUI();
   closeAllModals();
   showView('login');
   showAlert(ui.loginError, '');
@@ -2390,6 +2502,12 @@ function cacheUiElements() {
   ui.loginError = document.getElementById('login-error');
   ui.loginSubmit = document.getElementById('login-submit');
   ui.loginTurnstileContainer = document.getElementById('admin-turnstile-container');
+  ui.loginTotpField = document.getElementById('login-totp-field');
+  ui.loginTotpCode = document.getElementById('login-totp-code');
+  ui.login2faSetup = document.getElementById('login-2fa-setup');
+  ui.login2faSecret = document.getElementById('login-2fa-secret');
+  ui.login2faLink = document.getElementById('login-2fa-link');
+  ui.login2faCopy = document.getElementById('login-2fa-copy');
 
   ui.forcePasswordForm = document.getElementById('force-password-form');
   ui.forceCurrentPassword = document.getElementById('force-current-password');
@@ -2491,6 +2609,24 @@ function cacheUiElements() {
 
 function bindEvents() {
   ui.loginForm.addEventListener('submit', handleLoginSubmit);
+  if (ui.loginTotpCode) {
+    ui.loginTotpCode.addEventListener('input', () => {
+      const digits = ui.loginTotpCode.value.replace(/\D/g, '').slice(0, 6);
+      if (ui.loginTotpCode.value !== digits) ui.loginTotpCode.value = digits;
+    });
+  }
+  if (ui.login2faCopy) {
+    ui.login2faCopy.addEventListener('click', async () => {
+      const secret = state.twoFactorSetup && state.twoFactorSetup.secret;
+      if (!secret) return;
+      try {
+        await navigator.clipboard.writeText(secret);
+        showToast('Chave do autenticador copiada.');
+      } catch {
+        showToast('Não foi possível copiar a chave. Selecione o texto manualmente.', 'error');
+      }
+    });
+  }
   ui.forcePasswordForm.addEventListener('submit', handleForcePasswordSubmit);
   document.getElementById('logout-btn').addEventListener('click', handleLogout);
 

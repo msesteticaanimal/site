@@ -47,7 +47,15 @@ Antes de publicar, rode `npm run check` e `npm test`.
   depender delas.
 - O painel administrativo fica em `https://msesteticaanimal.com.br/admin`.
 - Senhas são armazenadas com PBKDF2-SHA256 (100.000 iterações + salt aleatório); sessões usam
-  cookie `HttpOnly`, `SameSite=Strict` e hash SHA-256 do token no banco.
+  cookie `HttpOnly`, `SameSite=Strict` e hash SHA-256 do token no banco, com validade de 12 horas.
+- O login administrativo exige Turnstile (quando configurado) e autenticação em duas etapas
+  (TOTP) com aplicativo autenticador. No primeiro login após esta atualização, o painel exibe a
+  chave para cadastrar no aplicativo e pede o código de 6 dígitos para ativar o 2FA.
+- O login também tem limite de 5 tentativas por IP + e-mail e 10 tentativas por IP a cada 15
+  minutos, e calcula PBKDF2 mesmo para e-mails inexistentes para evitar diferença de tempo.
+- Para recuperar o acesso caso o aplicativo autenticador seja perdido, um administrador com
+  acesso ao D1 pode executar `UPDATE admins SET totp_enabled = 0, totp_secret = '',
+  totp_last_step = 0 WHERE email = '...';` e o 2FA será reconfigurado no próximo login.
 
 ## Equipe e repasses
 

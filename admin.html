@@ -10,7 +10,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="img/icons/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="img/icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="css/palette.css?v=20261230-1" />
-  <link rel="stylesheet" href="css/admin.css?v=20261230-5" />
+  <link rel="stylesheet" href="css/admin.css?v=20261230-6" />
 </head>
 <body class="admin-body">
   <header class="admin-topbar">
@@ -57,6 +57,21 @@
           <div class="admin-field">
             <label for="login-password">Senha</label>
             <input type="password" id="login-password" name="password" autocomplete="current-password" required placeholder="Sua senha" />
+          </div>
+          <div class="admin-field" id="login-totp-field" hidden>
+            <label for="login-totp-code">Código do aplicativo autenticador (6 dígitos) *</label>
+            <input type="text" id="login-totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" />
+          </div>
+          <div class="admin-2fa-setup" id="login-2fa-setup" hidden>
+            <p class="admin-muted">
+              Ative a verificação em duas etapas: adicione a chave abaixo ao seu aplicativo autenticador
+              (Google Authenticator, Authy, Microsoft Authenticator) e informe o código de 6 dígitos.
+            </p>
+            <div class="admin-2fa-secret-row">
+              <code id="login-2fa-secret"></code>
+              <button type="button" class="btn-admin btn-admin-ghost btn-admin-sm" id="login-2fa-copy">Copiar chave</button>
+            </div>
+            <a id="login-2fa-link" href="#" target="_blank" rel="noopener">Abrir no aplicativo autenticador</a>
           </div>
           <div class="admin-turnstile" id="admin-turnstile-container" hidden></div>
           <p class="admin-alert admin-alert-error" id="login-error" role="alert" hidden></p>
@@ -549,6 +564,6 @@
 
   <div class="admin-toast" id="admin-toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/admin.js?v=20261230-6"></script>
+  <script src="js/admin.js?v=20261230-7"></script>
 </body>
 </html>
