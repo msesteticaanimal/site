@@ -650,3 +650,132 @@ test('painel configura horários, antecedências e datas bloqueadas', async () =
   assert.equal(restored.settings.maxAdvanceDays, 60);
   assert.equal(restored.hours.find((row) => row.weekday === 1).openTime, '09:00');
 });
+
+test('Táxi Pet ignora complemento e tenta endereço sem bairro antes de falhar', async () => {
+  const address =
+    'Rua Vereador Serapião Goulart, 282 apto 402 bairro Bela Vista cidade Alvorada RS';
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    requests.push(url.toString());
+
+    if (url.hostname === 'nominatim.openstreetmap.org') {
+      const q = url.searchParams.get('q') || '';
+      if (q.includes('Bela Vista') || q.includes('apto')) {
+        return new Response('[]', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify([
+          {
+            lat: '-30.0151446',
+            lon: '-51.0893687',
+            display_name:
+              'Rua Vereador Serapião Goulart, Intersul, Alvorada, Rio Grande do Sul, Brasil',
+          },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.hostname === 'router.project-osrm.org') {
+      return new Response(
+        JSON.stringify({ code: 'Ok', routes: [{ distance: 2500, duration: 480 }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return originalFetch(input, init);
+  };
+
+  try {
+    const result = await call('POST', '/api/taxi/quote', { address });
+    assert.equal(result.status, 200, result.error);
+    assert.equal(result.quote.address, address);
+    assert.equal(result.quote.distanceKm, 2.5);
+    assert.equal(result.quote.billedDistanceKm, 5);
+    assert.equal(result.quote.estimatedPriceCents, 2050);
+    assert.match(result.quote.resolvedAddress, /Vereador Serapião Goulart/);
+
+    const geocodeQueries = requests
+      .map((url) => new URL(url))
+      .filter((url) => url.hostname === 'nominatim.openstreetmap.org')
+      .map((url) => url.searchParams.get('q'));
+    assert.equal(geocodeQueries.length, 2, geocodeQueries.join(' | '));
+    assert.ok(geocodeQueries[0].includes('Bela Vista'));
+    assert.equal(geocodeQueries[0].includes('apto'), false);
+    assert.equal(geocodeQueries[0].includes('bairro'), false);
+    assert.ok(geocodeQueries[1].includes('Alvorada'));
+    assert.ok(geocodeQueries[1].includes('282'));
+    assert.equal(geocodeQueries[1].includes('Bela Vista'), false);
+
+    const cached = await db
+      .prepare('SELECT query_text, display_name FROM geo_cache WHERE query_key = ?')
+      .bind(sha256(address.toLowerCase()))
+      .first();
+    assert.equal(cached.query_text, address);
+    assert.match(cached.display_name, /Vereador Serapião Goulart/);
+
+    const requestsBefore = requests.length;
+    const repeated = await call('POST', '/api/taxi/quote', { address });
+    assert.equal(repeated.status, 200, repeated.error);
+    assert.equal(requests.length, requestsBefore, 'consulta repetida deve usar o cache');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Táxi Pet tenta variação sem número quando rua/número não retornam resultado', async () => {
+  const address = 'Rua Sem Número, 123, Bela Vista, Alvorada, RS';
+  const originalFetch = globalThis.fetch;
+  const queries = [];
+
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.hostname === 'nominatim.openstreetmap.org') {
+      const q = url.searchParams.get('q') || '';
+      queries.push(q);
+      if (q.includes('123') || q.includes('Bela Vista')) {
+        return new Response('[]', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify([
+          {
+            lat: '-30.011',
+            lon: '-51.088',
+            display_name: 'Rua Sem Número, Alvorada, Rio Grande do Sul, Brasil',
+          },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.hostname === 'router.project-osrm.org') {
+      return new Response(
+        JSON.stringify({ code: 'Ok', routes: [{ distance: 1800, duration: 360 }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return originalFetch(input, init);
+  };
+
+  try {
+    const result = await call('POST', '/api/taxi/quote', { address });
+    assert.equal(result.status, 200, result.error);
+    assert.equal(result.quote.distanceKm, 1.8);
+    assert.equal(queries.length, 3, queries.join(' | '));
+    assert.ok(queries[0].includes('Bela Vista') && queries[0].includes('123'));
+    assert.equal(queries[1].includes('Bela Vista'), false);
+    assert.ok(queries[1].includes('123'));
+    assert.equal(queries[2].includes('123'), false);
+    assert.ok(queries[2].includes('Rua Sem Número'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

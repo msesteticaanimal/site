@@ -1087,6 +1087,196 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 12000) {
   }
 }
 
+const GEO_BR_UFS = new Set([
+  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG',
+  'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
+]);
+
+function normalizeGeocodeInput(raw) {
+  let text = String(raw || '')
+    .replace(/[\u00a0\s]+/g, ' ')
+    .replace(/\s*[,;]\s*/g, ', ')
+    .trim();
+
+  // Separa rótulos e complementos digitados no meio da frase:
+  // "Rua X, 282 apto 402 bairro Bela Vista cidade Alvorada RS".
+  text = text.replace(
+    /([^\s,;])\s+(?=(?:apto|apt|apartamento|bloco|torre|bairro|cidade|munic[ií]pio|estado|uf|cep|condom[ií]nio|edif[ií]cio|conjunto|quadra|complemento|ponto de refer[eê]ncia|refer[eê]ncia)\b\.?)/gi,
+    '$1, '
+  );
+  text = text.replace(
+    /(\d+[A-Za-z]?)\s+(?=(?:casa|fundos|sala|loja|sobrado|cobertura|andar)\b)/gi,
+    '$1, '
+  );
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function isGeocodeComplement(segment) {
+  return /^(?:apto|apt|apartamento|bloco|bl\.?|torre|tr\.?|casa|fundos|sala|conjunto|conj\.?|loja|sobrado|cobertura|andar|quadra|qd\.?|lote|lt\.?|condom[ií]nio|cond\.?|edif[ií]cio|ed\.?|complemento|ponto de refer[eê]ncia|refer[eê]ncia)\b/i.test(
+    segment
+  );
+}
+
+function isCepSegment(segment) {
+  return /^(?:cep\b\s*[:\-]?\s*)?\d{5}-?\d{3}$/i.test(segment);
+}
+
+function splitCityAndState(value) {
+  const text = String(value || '')
+    .trim()
+    .replace(/[.,;]+$/g, '');
+  if (!text) return { city: '', state: '' };
+  if (text.length === 2 && GEO_BR_UFS.has(text.toUpperCase())) {
+    return { city: '', state: text.toUpperCase() };
+  }
+  const match = text.match(/^(.*?)(?:\s*[\/-]\s*|\s+)([A-Za-z]{2})$/);
+  if (match && GEO_BR_UFS.has(match[2].toUpperCase())) {
+    return {
+      city: match[1].trim().replace(/[\/,;-]+$/g, ''),
+      state: match[2].toUpperCase(),
+    };
+  }
+  return { city: text, state: '' };
+}
+
+function buildGeocodeCandidates(rawAddress) {
+  const normalized = normalizeGeocodeInput(rawAddress);
+  const segments = normalized
+    .split(',')
+    .map((segment) => segment.replace(/[.;]+$/g, '').trim())
+    .filter(Boolean);
+
+  const tokens = [];
+  for (const segment of segments) {
+    if (isCepSegment(segment) || isGeocodeComplement(segment)) continue;
+
+    let match;
+    if ((match = segment.match(/^bairro\b\s*[:\-]?\s*(.+)$/i))) {
+      const value = match[1].trim();
+      if (value) tokens.push({ text: value, kind: 'neighborhood' });
+      continue;
+    }
+    if ((match = segment.match(/^(?:cidade|munic[ií]pio)\b\s*[:\-]?\s*(.+)$/i))) {
+      const parsed = splitCityAndState(match[1]);
+      if (parsed.city) tokens.push({ text: parsed.city, kind: 'city' });
+      if (parsed.state) tokens.push({ text: parsed.state, kind: 'state' });
+      continue;
+    }
+    if ((match = segment.match(/^(?:estado|uf)\b\s*[:\-]?\s*(.+)$/i))) {
+      const parsed = splitCityAndState(match[1]);
+      tokens.push({ text: parsed.state || parsed.city || match[1].trim(), kind: 'state' });
+      continue;
+    }
+
+    // "nº 282" / "número 282" viram apenas "282".
+    const cleaned = segment.replace(/^(?:n[ºo°]\.?|n[uú]mero|num\.?)\s*/i, '').trim();
+    tokens.push({ text: cleaned || segment, kind: 'street' });
+  }
+
+  const candidates = [];
+  const addCandidate = (value) => {
+    const clean = String(value || '')
+      .replace(/\s+/g, ' ')
+      .slice(0, 250)
+      .trim();
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+
+  if (tokens.length === 0) {
+    addCandidate(normalized);
+    return { normalized, candidates };
+  }
+
+  const baseCandidate = tokens.map((token) => token.text).join(', ');
+  addCandidate(baseCandidate);
+
+  // A partir daqui, monta variações mais simples para quando o bairro/complemento
+  // informado não existe no OpenStreetMap ou o número não é encontrado.
+  const analysis = tokens.map((token) => ({ ...token }));
+  const isCountry = (text) =>
+    /^(?:brasil|brazil)$/i.test(
+      String(text || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+    );
+  while (analysis.length && isCountry(analysis[analysis.length - 1].text)) {
+    analysis.pop();
+  }
+
+  const last = analysis[analysis.length - 1];
+  if (last && last.kind === 'street') {
+    if (/^[A-Za-z]{2}$/.test(last.text) && GEO_BR_UFS.has(last.text.toUpperCase())) {
+      last.text = last.text.toUpperCase();
+      last.kind = 'state';
+    } else {
+      const parsed = splitCityAndState(last.text);
+      if (parsed.state && parsed.city) {
+        last.text = parsed.city;
+        last.kind = 'city';
+        analysis.push({ text: parsed.state, kind: 'state' });
+      }
+    }
+  }
+
+  const streetLike = (text) =>
+    /^(?:rua|r\.|av\.?|avenida|travessa|alameda|rodovia|estrada|pra[cç]a)\b/i.test(text);
+
+  if (!analysis.some((token) => token.kind === 'city')) {
+    for (let index = analysis.length - 1; index >= 0; index -= 1) {
+      if (analysis[index].kind !== 'street') continue;
+      const text = analysis[index].text;
+      if (index >= 1 && !/^\d/.test(text) && !streetLike(text)) {
+        analysis[index].kind = 'city';
+      }
+      break;
+    }
+  }
+
+  if (!analysis.some((token) => token.kind === 'neighborhood')) {
+    const cityIndex = analysis.findIndex((token) => token.kind === 'city');
+    if (cityIndex > 1) {
+      const index = cityIndex - 1;
+      const token = analysis[index];
+      const hasStreetBefore = analysis
+        .slice(0, index)
+        .some((item) => item.kind === 'street');
+      if (
+        token.kind === 'street' &&
+        hasStreetBefore &&
+        !/\d/.test(token.text) &&
+        !streetLike(token.text)
+      ) {
+        token.kind = 'neighborhood';
+      }
+    }
+  }
+
+  const streetParts = analysis
+    .filter((token) => token.kind === 'street')
+    .map((token) => token.text);
+  const neighborhood = analysis.find((token) => token.kind === 'neighborhood')?.text || '';
+  const city = analysis.find((token) => token.kind === 'city')?.text || '';
+  const state = analysis.find((token) => token.kind === 'state')?.text || '';
+  const location = [city, state].filter(Boolean);
+  const country = /\bbrasil\b/i.test(normalized) ? [] : ['Brasil'];
+
+  if (streetParts.length && location.length) {
+    if (neighborhood) {
+      addCandidate([...streetParts, ...location, ...country].join(', '));
+    }
+
+    const streetWithoutNumber = streetParts.filter(
+      (part) => !/^\d+[A-Za-z]?$/.test(part)
+    );
+    if (streetWithoutNumber.length && streetWithoutNumber.length !== streetParts.length) {
+      addCandidate([...streetWithoutNumber, ...location, ...country].join(', '));
+    }
+  }
+
+  return { normalized, candidates };
+}
+
 async function geocodeAddress(env, rawAddress, bias = null) {
   const queryText = String(rawAddress || '')
     .replace(/\s+/g, ' ')
@@ -1115,73 +1305,77 @@ async function geocodeAddress(env, rawAddress, bias = null) {
     };
   }
 
-  const params = new URLSearchParams({
-    q: queryText,
-    format: 'jsonv2',
-    limit: '1',
-    countrycodes: 'br',
-    addressdetails: '1',
-    'accept-language': 'pt-BR',
-  });
+  const { candidates } = buildGeocodeCandidates(queryText);
 
-  if (env.GEO_CONTACT_EMAIL) {
-    params.set('email', env.GEO_CONTACT_EMAIL);
+  for (const candidate of candidates) {
+    const params = new URLSearchParams({
+      q: candidate,
+      format: 'jsonv2',
+      limit: '1',
+      countrycodes: 'br',
+      addressdetails: '1',
+      'accept-language': 'pt-BR',
+    });
+
+    if (env.GEO_CONTACT_EMAIL) {
+      params.set('email', env.GEO_CONTACT_EMAIL);
+    }
+
+    // Prioriza resultados próximos à loja sem descartar endereços de outras cidades.
+    if (bias && Number.isFinite(bias.lat) && Number.isFinite(bias.lng)) {
+      const delta = 0.45;
+      params.set(
+        'viewbox',
+        `${(bias.lng - delta).toFixed(4)},${(bias.lat + delta).toFixed(4)},${(bias.lng + delta).toFixed(4)},${(bias.lat - delta).toFixed(4)}`
+      );
+    }
+
+    let results;
+    try {
+      results = await fetchJsonWithTimeout(
+        `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+        {
+          headers: {
+            'User-Agent': GEO_USER_AGENT,
+            Accept: 'application/json',
+            'Accept-Language': 'pt-BR',
+          },
+        }
+      );
+    } catch (error) {
+      console.error('Falha ao consultar Nominatim:', error);
+      throw new HttpError(
+        502,
+        'Não foi possível consultar o mapa agora. Tente novamente em instantes.',
+        'GEO_UPSTREAM'
+      );
+    }
+
+    if (!Array.isArray(results) || results.length === 0) continue;
+
+    const item = results[0];
+    const lat = Number(item.lat);
+    const lng = Number(item.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      throw new HttpError(502, 'Resposta inválida do serviço de mapas.', 'GEO_INVALID');
+    }
+
+    const displayName = String(item.display_name || queryText).slice(0, 300);
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO geo_cache (query_key, query_text, lat, lng, display_name, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+      .bind(queryKey, queryText, lat, lng, displayName, nowIso())
+      .run();
+
+    return { query: queryText, lat, lng, displayName };
   }
 
-  // Prioriza resultados próximos à loja sem descartar endereços de outras cidades.
-  if (bias && Number.isFinite(bias.lat) && Number.isFinite(bias.lng)) {
-    const delta = 0.45;
-    params.set(
-      'viewbox',
-      `${(bias.lng - delta).toFixed(4)},${(bias.lat + delta).toFixed(4)},${(bias.lng + delta).toFixed(4)},${(bias.lat - delta).toFixed(4)}`
-    );
-  }
-
-  let results;
-  try {
-    results = await fetchJsonWithTimeout(
-      `https://nominatim.openstreetmap.org/search?${params.toString()}`,
-      {
-        headers: {
-          'User-Agent': GEO_USER_AGENT,
-          Accept: 'application/json',
-          'Accept-Language': 'pt-BR',
-        },
-      }
-    );
-  } catch (error) {
-    console.error('Falha ao consultar Nominatim:', error);
-    throw new HttpError(
-      502,
-      'Não foi possível consultar o mapa agora. Tente novamente em instantes.',
-      'GEO_UPSTREAM'
-    );
-  }
-
-  if (!Array.isArray(results) || results.length === 0) {
-    throw new HttpError(
-      400,
-      'Endereço não encontrado. Verifique rua, número, bairro e cidade.',
-      'ADDRESS_NOT_FOUND'
-    );
-  }
-
-  const item = results[0];
-  const lat = Number(item.lat);
-  const lng = Number(item.lon);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-    throw new HttpError(502, 'Resposta inválida do serviço de mapas.', 'GEO_INVALID');
-  }
-
-  const displayName = String(item.display_name || queryText).slice(0, 300);
-  await env.DB.prepare(
-    `INSERT OR REPLACE INTO geo_cache (query_key, query_text, lat, lng, display_name, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  )
-    .bind(queryKey, queryText, lat, lng, displayName, nowIso())
-    .run();
-
-  return { query: queryText, lat, lng, displayName };
+  throw new HttpError(
+    400,
+    'Endereço não encontrado. Verifique rua, número, bairro e cidade.',
+    'ADDRESS_NOT_FOUND'
+  );
 }
 
 async function routeDistance(env, origin, destination) {
