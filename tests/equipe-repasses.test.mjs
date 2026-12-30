@@ -159,11 +159,27 @@ test('migração define as funções do catálogo e preserva as solicitações e
   const { services } = await ok('GET', '/api/admin/services');
   const rolesOf = (id) => services.find((service) => service.id === id).roles.map(({ role }) => role);
 
-  assert.equal(services.length, 24);
+  assert.equal(services.length, 27);
   assert.deepEqual(rolesOf(7), ['motorista']);
   assert.deepEqual(rolesOf(8), ['banhista']);
   assert.deepEqual(rolesOf(18), ['banhista', 'tosador']);
   assert.deepEqual(rolesOf(23), ['tosador']);
+  assert.deepEqual(rolesOf(31), ['banhista']);
+  assert.deepEqual(rolesOf(32), ['banhista', 'tosador']);
+  assert.deepEqual(rolesOf(33), ['banhista', 'tosador']);
+
+  const byId = (id) => services.find((service) => service.id === id);
+  assert.equal(byId(7).species, 'ambos');
+  assert.equal(byId(7).priceLabel, 'A partir de R$ 15,00');
+  assert.equal(byId(8).species, 'cao');
+  assert.deepEqual(
+    [31, 32, 33].map((id) => [byId(id).species, byId(id).priceLabel]),
+    [
+      ['gato', 'R$ 80,00'],
+      ['gato', 'R$ 119,99'],
+      ['gato', 'R$ 139,90'],
+    ]
+  );
 
   const allRules = services.flatMap((service) => service.roles);
   assert.ok(
@@ -187,6 +203,45 @@ test('novas rotas exigem login e a API pública não expõe os repasses', async 
   }
   const { services } = await call('GET', '/api/services', undefined, { authenticated: false });
   assert.ok(services.every((service) => !('roles' in service)));
+});
+
+test('catálogo público filtra por espécie e cadastro de serviço define a espécie', async () => {
+  const dogs = await call('GET', '/api/services?species=cao', undefined, { authenticated: false });
+  const cats = await call('GET', '/api/services?species=gato', undefined, { authenticated: false });
+  const dogIds = dogs.services.map((service) => service.id);
+  const catIds = cats.services.map((service) => service.id);
+
+  assert.ok(dogIds.includes(8) && dogIds.includes(7));
+  assert.ok(![31, 32, 33].some((id) => dogIds.includes(id)));
+  assert.ok(catIds.includes(31) && catIds.includes(32) && catIds.includes(33) && catIds.includes(7));
+  assert.ok(!catIds.includes(8));
+
+  const catService = await ok('POST', '/api/admin/services', {
+    ...servicePayload('Banho Felino Teste', ['banhista'], 'R$ 80,00'),
+    species: 'gato',
+  });
+  assert.equal(catService.service.species, 'gato');
+  const defaultService = await ok('POST', '/api/admin/services', servicePayload('Cão Teste', ['banhista']));
+  assert.equal(defaultService.service.species, 'cao');
+  const taxiService = await ok('POST', '/api/admin/services', {
+    name: 'Táxi Teste',
+    species: 'gato',
+    categoryLabel: 'Táxi Pet',
+    categories: ['taxi'],
+    priceLabel: 'A partir de R$ 15,00',
+    isTaxi: true,
+    roles: ['motorista'],
+  });
+  assert.equal(taxiService.service.species, 'ambos');
+  assert.equal(
+    (
+      await call('POST', '/api/admin/services', {
+        ...servicePayload('Espécie inválida', ['banhista']),
+        species: 'ave',
+      })
+    ).status,
+    400
+  );
 });
 
 test('colaborador acumula funções e não perde função com histórico', async () => {
@@ -544,17 +599,111 @@ test('Táxi Pet paga 100% do valor estimado pela rota ao motorista', async () =>
   ]);
   const paulo = await createCollaborator('Paulo', ['motorista']);
   const booking = await createBooking({ id: 7 }, { address });
-  assert.equal(booking.quote.estimatedPriceCents, 3300);
+  assert.equal(booking.quote.estimatedPriceCents, 1500);
+  assert.equal(booking.quote.requiresConsult, false);
   assert.equal(booking.pricing.hasTaxi, true);
-  assert.equal(booking.pricing.taxiCents, 3300);
-  assert.equal(booking.pricing.catalogTotalCents, 3300);
+  assert.equal(booking.pricing.taxiCents, 1500);
+  assert.equal(booking.pricing.taxiRequiresQuote, false);
+  assert.equal(booking.pricing.catalogTotalCents, 1500);
   assert.equal(booking.pricing.requiresManualPrice, false);
 
-  const wrong = await assign(booking, 2000, { motorista: [paulo.id] });
+  const wrong = await assign(booking, 1000, { motorista: [paulo.id] });
   assert.equal(wrong.status, 400);
   assert.equal(wrong.code, 'CATALOG_PRICE_MISMATCH');
 
-  const saved = await assign(booking, 3300, { motorista: [paulo.id] });
+  const saved = await assign(booking, 1500, { motorista: [paulo.id] });
   assert.ok(saved.ok, saved.error);
-  assert.deepEqual(amounts(saved.booking), [['motorista', 'Paulo:3300']]);
+  assert.deepEqual(amounts(saved.booking), [['motorista', 'Paulo:1500']]);
+});
+
+test('Táxi Pet aplica faixas fixas de ida e volta e acima de 15 km fica a consultar', async () => {
+  const origin = '-29.99717,-51.07232';
+  const cases = [
+    { address: 'Rua Faixa Um, 10, Alvorada/RS', lat: -30.001, meters: 5000, price: 1500, tier: 5 },
+    { address: 'Rua Faixa Dois, 20, Alvorada/RS', lat: -30.002, meters: 7500, price: 2000, tier: 10 },
+    { address: 'Rua Faixa Tres, 30, Alvorada/RS', lat: -30.003, meters: 10000, price: 2000, tier: 10 },
+    { address: 'Rua Faixa Quatro, 40, Alvorada/RS', lat: -30.004, meters: 12000, price: 3000, tier: 15 },
+    { address: 'Rua Faixa Cinco, 50, Alvorada/RS', lat: -30.005, meters: 15000, price: 3000, tier: 15 },
+    { address: 'Rua Faixa Longa, 60, Alvorada/RS', lat: -30.006, meters: 16000, price: null, tier: null },
+  ];
+
+  await db.batch(
+    cases.flatMap((item) => [
+      db
+        .prepare(
+          `INSERT INTO geo_cache (query_key, query_text, lat, lng, display_name)
+           VALUES (?, ?, ?, -51.0, ?)`
+        )
+        .bind(sha256(item.address.toLowerCase()), item.address, item.lat, item.address),
+      db.prepare(
+        `INSERT INTO route_cache (route_key, origin_lat, origin_lng, dest_lat, dest_lng, distance_m, duration_s)
+         VALUES (?, -29.9971747, -51.0723236, ?, -51.0, ?, 900)`
+      ).bind(`${origin};${Number(item.lat.toFixed(5))},-51`, item.lat, item.meters),
+    ])
+  );
+
+  for (const item of cases) {
+    const result = await call(
+      'POST',
+      '/api/taxi/quote',
+      { address: item.address },
+      { authenticated: false }
+    );
+    assert.equal(result.status, 200, result.error);
+    const quote = result.quote;
+    assert.equal(quote.estimatedPriceCents, item.price, item.address);
+    assert.equal(quote.tierMaxKm, item.tier, item.address);
+    assert.equal(quote.maxDistanceKm, 15);
+    assert.equal(quote.roundTrip, true);
+    assert.equal(quote.billedDistanceKm, quote.distanceKm * 2);
+    if (item.price === null) {
+      assert.equal(quote.requiresConsult, true);
+      assert.equal(quote.outsideArea, true);
+    } else {
+      assert.equal(quote.requiresConsult, false);
+      assert.equal(quote.outsideArea, false);
+    }
+  }
+});
+
+test('painel configura as faixas do Táxi Pet e rejeita ordem inválida', async () => {
+  const initial = await ok('GET', '/api/admin/taxi-settings');
+  assert.deepEqual(initial.settings.tiers, [
+    { maxKm: 5, priceCents: 1500 },
+    { maxKm: 10, priceCents: 2000 },
+    { maxKm: 15, priceCents: 3000 },
+  ]);
+  assert.equal(initial.settings.maxDistanceKm, 15);
+
+  const invalid = await call('PUT', '/api/admin/taxi-settings', {
+    originAddress: initial.settings.originAddress,
+    tiers: [
+      { maxKm: 10, priceCents: 2000 },
+      { maxKm: 5, priceCents: 1500 },
+    ],
+    priceNote: initial.settings.priceNote,
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.code, 'INVALID_TAXI_TIERS');
+
+  const updated = await ok('PUT', '/api/admin/taxi-settings', {
+    originAddress: initial.settings.originAddress,
+    tiers: [
+      { maxKm: 4, priceCents: 1200 },
+      { maxKm: 8, priceCents: 1800 },
+    ],
+    priceNote: 'Faixas de teste.',
+  });
+  assert.deepEqual(updated.settings.tiers, [
+    { maxKm: 4, priceCents: 1200 },
+    { maxKm: 8, priceCents: 1800 },
+  ]);
+  assert.equal(updated.settings.maxDistanceKm, 8);
+
+  const restored = await ok('PUT', '/api/admin/taxi-settings', {
+    originAddress: initial.settings.originAddress,
+    tiers: initial.settings.tiers,
+    priceNote: initial.settings.priceNote,
+  });
+  assert.equal(restored.settings.maxDistanceKm, 15);
 });

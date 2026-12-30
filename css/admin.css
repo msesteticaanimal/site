@@ -590,6 +590,47 @@ body {
   color: #B7D2F2;
 }
 
+.admin-badge-species {
+  background-color: rgba(150, 110, 190, 0.18);
+  border-color: #6B4E8A;
+  color: #DDC9F3;
+}
+
+/* Faixas do Táxi Pet */
+.taxi-tiers {
+  display: grid;
+  gap: 10px;
+}
+
+.taxi-tier-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.8fr) minmax(160px, 1fr) auto;
+  gap: 10px 12px;
+  align-items: end;
+  padding: 12px;
+  border: 1px solid var(--color-bronze-border);
+  border-radius: var(--radius-sm);
+  background-color: rgba(6, 5, 4, 0.35);
+}
+
+.taxi-tier-row .admin-field {
+  gap: 4px;
+}
+
+.taxi-tier-row .admin-field > label {
+  font-size: 0.74rem;
+}
+
+.taxi-tier-remove {
+  padding: 9px 14px;
+  font-size: 0.78rem;
+}
+
+.taxi-add-tier {
+  margin-top: 2px;
+  align-self: flex-start;
+}
+
 /* Solicitações */
 .booking-grid {
   display: grid;
@@ -1091,6 +1132,15 @@ body {
   .admin-form-grid,
   .booking-grid {
     grid-template-columns: 1fr;
+  }
+
+  .taxi-tier-row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .taxi-tier-row .taxi-tier-remove {
+    grid-column: 1 / -1;
+    justify-self: start;
   }
 
   .admin-modal {

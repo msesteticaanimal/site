@@ -50,10 +50,11 @@ Antes de publicar, rode `npm run check` e `npm test`.
   igualmente quando há mais de um motorista. Os repasses de banhista e tosador são digitados
   manualmente por função em cada solicitação; com mais de uma pessoa na mesma função, o valor é
   dividido em partes iguais e os centavos que sobram vão para os primeiros cadastrados.
-- O valor final é calculado pelo catálogo (soma dos serviços + estimativa do Táxi Pet) e não pode
+- O valor final é calculado pelo catálogo (soma dos serviços + valor do Táxi Pet) e não pode
   ser alterado quando todos os serviços têm preço fechado. Serviços "A consultar", "A partir de"
-  ou Táxi Pet fora do raio padrão permitem valor manual, nunca abaixo do mínimo conhecido do
-  catálogo. Os repasses somados também não podem ultrapassar o valor final.
+  ou Táxi Pet acima da última faixa de distância (“A consultar”) permitem valor manual, nunca
+  abaixo do mínimo conhecido do catálogo. Os repasses somados também não podem ultrapassar o
+  valor final.
 - Para concluir uma solicitação é preciso informar o valor final e ao menos um responsável por
   função. Ao concluir, as funções e os valores de repasse ficam registrados e mudanças
   posteriores não alteram o atendimento.
@@ -63,7 +64,11 @@ Antes de publicar, rode `npm run check` e `npm test`.
 
 - A página pública `/agenda` permite escolher um ou mais serviços em um combobox com busca,
   selecionar data e horário disponíveis e informar os dados do tutor e do pet. Cães e gatos,
-  portes P/M/G e Táxi Pet (com endereço e estimativa de valor) são suportados.
+  portes P/M/G e Táxi Pet (com endereço e valor por faixa) são suportados.
+- Cada serviço tem uma espécie atendida (`cao`, `gato` ou `ambos`). O catálogo do site, o
+  combobox da agenda e o formulário antigo exibem apenas os serviços compatíveis com a espécie
+  escolhida; o Táxi Pet atende cães e gatos. Serviços exclusivos de gato: Banho R$ 80,00,
+  Banho e Tosa Verão R$ 119,99 e Banho e Tosa Meia Estação R$ 139,90.
 - Cada solicitação nasce com status `novo` e ocupa uma vaga no horário. Cancelamentos liberam a
   vaga; atendimentos `concluido` continuam ocupando. A capacidade padrão é de 2 pets por horário.
 - O telefone brasileiro é normalizado (DDI + DDD + número) e identifica o cadastro: ao informar
@@ -95,6 +100,9 @@ Antes de publicar, rode `npm run check` e `npm test`.
 ## Táxi Pet
 
 O cálculo consulta o OpenStreetMap (Nominatim) para geocodificar o endereço e o OSRM para a rota
-de carro, com cache no D1. A origem, bandeirada, valor por km, valor mínimo, ida/volta e raio
-máximo são configuráveis no painel administrativo. O valor estimado do Táxi Pet é repassado 100%
-ao motorista responsável, separado dos valores de banhista e tosador.
+de carro, com cache no D1. O valor é fixo de ida e volta conforme a distância da rota de ida:
+até 5 km R$ 15,00; acima de 5 até 10 km R$ 20,00; acima de 10 até 15 km R$ 30,00; acima de
+15 km fica “A consultar”. O endereço de origem e as faixas (distância máxima e valor em centavos)
+são configuráveis no painel administrativo. O valor do Táxi Pet é repassado 100% ao motorista
+responsável, separado dos valores de banhista e tosador; no caso “A consultar”, o valor do táxi
+é o que excede os serviços com preço conhecido no valor final definido pela equipe.

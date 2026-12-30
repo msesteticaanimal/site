@@ -39,6 +39,18 @@ const ROLE_LABELS = {
   motorista: 'Motorista',
 };
 
+const SERVICE_SPECIES_LABELS = {
+  cao: 'Cães',
+  gato: 'Gatos',
+  ambos: 'Cães e gatos',
+};
+
+const DEFAULT_TAXI_TIERS = [
+  { maxKm: 5, priceCents: 1500 },
+  { maxKm: 10, priceCents: 2000 },
+  { maxKm: 15, priceCents: 3000 },
+];
+
 const ui = {};
 
 const currencyFormatter = new Intl.NumberFormat('pt-BR', {
@@ -400,6 +412,7 @@ async function loadServices() {
 function serviceToPayload(service) {
   return {
     name: service.name,
+    species: service.species || (service.isTaxi ? 'ambos' : 'cao'),
     categoryLabel: service.categoryLabel,
     categories: service.categories,
     description: service.description,
@@ -458,6 +471,14 @@ function renderServices() {
     if (service.isTaxi) {
       badges.appendChild(makeEl('span', 'admin-badge admin-badge-taxi', 'Táxi Pet'));
     }
+    const species = service.species || (service.isTaxi ? 'ambos' : 'cao');
+    badges.appendChild(
+      makeEl(
+        'span',
+        'admin-badge admin-badge-species',
+        SERVICE_SPECIES_LABELS[species] || SERVICE_SPECIES_LABELS.cao
+      )
+    );
     title.appendChild(badges);
     head.appendChild(title);
     head.appendChild(makeEl('span', 'admin-item-meta', `Ordem: ${service.sortOrder}`));
@@ -582,11 +603,20 @@ function readServiceRoles() {
   return roles;
 }
 
+function syncServiceSpeciesField() {
+  const isTaxi = ui.serviceIsTaxi.checked;
+  if (isTaxi) ui.serviceSpecies.value = 'ambos';
+  ui.serviceSpecies.disabled = isTaxi;
+}
+
 function openServiceModal(service = null) {
   const isEdit = Boolean(service);
   ui.serviceModalTitle.textContent = isEdit ? 'Editar serviço' : 'Novo serviço';
   ui.serviceId.value = isEdit ? String(service.id) : '';
   ui.serviceName.value = service ? service.name : '';
+  ui.serviceSpecies.value = service
+    ? service.species || (service.isTaxi ? 'ambos' : 'cao')
+    : 'cao';
   ui.serviceCategoryLabel.value = service ? service.categoryLabel : '';
   setCategories(service ? service.categories : ['banho']);
   ui.serviceDescription.value = service ? service.description : '';
@@ -598,6 +628,7 @@ function openServiceModal(service = null) {
   ui.serviceActive.checked = service ? Boolean(service.active) : true;
   ui.serviceFeatured.checked = service ? Boolean(service.featured) : false;
   ui.serviceIsTaxi.checked = service ? Boolean(service.isTaxi) : false;
+  syncServiceSpeciesField();
   fillServiceRoles(service ? service.roles : ['banhista']);
   showAlert(ui.serviceFormError, '');
   openModal('service-modal');
@@ -653,6 +684,7 @@ async function handleServiceSubmit(event) {
 
   const payload = {
     name,
+    species: isTaxi ? 'ambos' : ui.serviceSpecies.value,
     categoryLabel,
     categories,
     description: ui.serviceDescription.value.trim(),
@@ -854,17 +886,114 @@ function parseMoneyToCents(raw, label) {
   return Math.round(value * 100);
 }
 
+let taxiTierSequence = 0;
+
+function createTaxiTierRow(tier = {}) {
+  taxiTierSequence += 1;
+  const row = makeEl('div', 'taxi-tier-row');
+  row.dataset.taxiTier = 'true';
+
+  const kmField = makeEl('div', 'admin-field');
+  const kmId = `taxi-tier-max-${taxiTierSequence}`;
+  const kmLabel = makeEl('label', '', 'Rota de ida até (km)');
+  kmLabel.htmlFor = kmId;
+  const kmInput = document.createElement('input');
+  kmInput.type = 'number';
+  kmInput.id = kmId;
+  kmInput.className = 'taxi-tier-max-km';
+  kmInput.min = '0.1';
+  kmInput.max = '1000';
+  kmInput.step = '0.1';
+  kmInput.required = true;
+  kmInput.placeholder = 'Ex.: 5';
+  kmInput.value =
+    tier.maxKm !== undefined &&
+    tier.maxKm !== null &&
+    Number.isFinite(Number(tier.maxKm))
+      ? String(tier.maxKm)
+      : '';
+  kmField.appendChild(kmLabel);
+  kmField.appendChild(kmInput);
+
+  const priceField = makeEl('div', 'admin-field');
+  const priceId = `taxi-tier-price-${taxiTierSequence}`;
+  const priceLabel = makeEl('label', '', 'Valor de ida e volta (R$)');
+  priceLabel.htmlFor = priceId;
+  const priceInput = document.createElement('input');
+  priceInput.type = 'text';
+  priceInput.id = priceId;
+  priceInput.className = 'taxi-tier-price';
+  priceInput.inputMode = 'decimal';
+  priceInput.required = true;
+  priceInput.placeholder = 'Ex.: 15,00';
+  priceInput.value = Number.isInteger(tier.priceCents) ? centsToInput(tier.priceCents) : '';
+  priceField.appendChild(priceLabel);
+  priceField.appendChild(priceInput);
+
+  const removeButton = makeEl('button', 'btn-admin btn-admin-ghost taxi-tier-remove', 'Remover');
+  removeButton.type = 'button';
+  removeButton.addEventListener('click', () => {
+    if (ui.taxiTiersList.querySelectorAll('[data-taxi-tier]').length <= 1) {
+      showAlert(ui.taxiSettingsError, 'Mantenha ao menos uma faixa de distância.');
+      return;
+    }
+    showAlert(ui.taxiSettingsError, '');
+    row.remove();
+  });
+
+  row.appendChild(kmField);
+  row.appendChild(priceField);
+  row.appendChild(removeButton);
+  return row;
+}
+
+function renderTaxiTiers(tiers) {
+  const rows = Array.isArray(tiers) && tiers.length ? tiers : DEFAULT_TAXI_TIERS;
+  ui.taxiTiersList.replaceChildren(...rows.map((tier) => createTaxiTierRow(tier)));
+}
+
+function addTaxiTier() {
+  showAlert(ui.taxiSettingsError, '');
+  const inputs = ui.taxiTiersList.querySelectorAll('.taxi-tier-max-km');
+  const last = inputs.length ? Number(String(inputs[inputs.length - 1].value).replace(',', '.')) : 0;
+  const maxKm = Number.isFinite(last) && last > 0 ? Math.min(1000, Math.ceil(last) + 5) : 5;
+  const row = createTaxiTierRow({ maxKm });
+  ui.taxiTiersList.appendChild(row);
+  const price = row.querySelector('.taxi-tier-price');
+  if (price) price.focus();
+}
+
+function readTaxiTiers() {
+  const rows = Array.from(ui.taxiTiersList.querySelectorAll('[data-taxi-tier]'));
+  if (!rows.length || rows.length > 10) {
+    throw new Error('Cadastre de 1 a 10 faixas de distância.');
+  }
+
+  let previousMax = 0;
+  return rows.map((row, index) => {
+    const position = index + 1;
+    const maxKm = Number(row.querySelector('.taxi-tier-max-km').value.trim().replace(',', '.'));
+    if (!Number.isFinite(maxKm) || maxKm <= previousMax || maxKm > 1000) {
+      throw new Error(
+        `Faixa ${position}: informe uma distância maior que a anterior (até 1000 km).`
+      );
+    }
+    const priceCents = parseMoneyToCents(
+      row.querySelector('.taxi-tier-price').value,
+      `Valor da faixa ${position}`
+    );
+    previousMax = maxKm;
+    return { maxKm, priceCents };
+  });
+}
+
 function fillTaxiForm(settings) {
   if (!settings) return;
   ui.taxiOriginAddress.value = settings.originAddress || '';
   ui.taxiOriginResolved.textContent = settings.originResolved
     ? `Origem localizada no mapa: ${settings.originResolved}`
     : 'Endereço de origem ainda não localizado no mapa.';
-  ui.taxiBaseFee.value = centsToInput(settings.baseFeeCents);
-  ui.taxiPerKm.value = centsToInput(settings.perKmCents);
-  ui.taxiMinimumFee.value = centsToInput(settings.minimumFeeCents);
-  ui.taxiMaxDistance.value = String(settings.maxDistanceKm ?? 0);
-  ui.taxiRoundTrip.checked = Boolean(settings.roundTrip);
+  renderTaxiTiers(settings.tiers);
   ui.taxiPriceNote.value = settings.priceNote || '';
 }
 
@@ -890,16 +1019,7 @@ async function handleTaxiSettingsSubmit(event) {
       throw new Error('Informe o endereço de origem completo.');
     }
 
-    const baseFeeCents = parseMoneyToCents(ui.taxiBaseFee.value, 'Bandeirada');
-    const perKmCents = parseMoneyToCents(ui.taxiPerKm.value, 'Valor por km');
-    const minimumFeeCents = parseMoneyToCents(ui.taxiMinimumFee.value, 'Valor mínimo');
-    const maxDistanceText = ui.taxiMaxDistance.value.trim().replace(',', '.');
-    const maxDistanceKm = Number(maxDistanceText);
-
-    if (!Number.isFinite(maxDistanceKm) || maxDistanceKm < 0 || maxDistanceKm > 1000) {
-      throw new Error('Raio máximo inválido. Informe um número entre 0 e 1000 km.');
-    }
-
+    const tiers = readTaxiTiers();
     const priceNote = ui.taxiPriceNote.value.trim();
     if (priceNote.length > 250) {
       throw new Error('A observação deve ter no máximo 250 caracteres.');
@@ -907,11 +1027,7 @@ async function handleTaxiSettingsSubmit(event) {
 
     payload = {
       originAddress,
-      baseFeeCents,
-      perKmCents,
-      minimumFeeCents,
-      maxDistanceKm,
-      roundTrip: ui.taxiRoundTrip.checked,
+      tiers,
       priceNote,
     };
   } catch (error) {
@@ -1313,8 +1429,11 @@ function createBookingItem(booking) {
       } else if (pricing.requiresManualPrice) {
         totalText = 'Há serviço com valor a consultar: valor final manual';
       }
-      if (pricing.hasTaxi && pricing.taxiCents !== null && pricing.taxiCents !== undefined) {
-        const taxiText = `Táxi Pet: ${formatBRL(pricing.taxiCents)} (100% do motorista)`;
+      if (pricing.hasTaxi) {
+        const taxiText =
+          pricing.taxiCents !== null && pricing.taxiCents !== undefined
+            ? `Táxi Pet: ${formatBRL(pricing.taxiCents)} (100% do motorista)`
+            : 'Táxi Pet: A consultar (motorista recebe 100% do valor do táxi)';
         totalText = totalText ? `${totalText} • ${taxiText}` : taxiText;
       }
       if (totalText) servicesBox.appendChild(makeEl('p', 'booking-pricing-total', totalText));
@@ -1347,14 +1466,26 @@ function createBookingItem(booking) {
       routeText += ` • Tempo estimado: ${quote.durationMin} min`;
       taxi.appendChild(document.createTextNode(routeText));
       taxi.appendChild(document.createElement('br'));
+      const requiresConsult =
+        quote.requiresConsult ||
+        quote.estimatedPriceCents === null ||
+        quote.estimatedPriceCents === undefined;
       taxi.appendChild(makeEl('strong', '', 'Valor estimado: '));
-      taxi.appendChild(document.createTextNode(formatBRL(quote.estimatedPriceCents)));
-      if (quote.outsideArea) {
+      if (requiresConsult) {
         taxi.appendChild(
           document.createTextNode(
-            ` (fora do raio padrão de ${formatKm(quote.maxDistanceKm)} km)`
+            `A consultar (distância acima de ${formatKm(quote.maxDistanceKm || 15)} km)`
           )
         );
+      } else {
+        taxi.appendChild(document.createTextNode(formatBRL(quote.estimatedPriceCents)));
+        if (quote.outsideArea) {
+          taxi.appendChild(
+            document.createTextNode(
+              ` (fora do raio padrão de ${formatKm(quote.maxDistanceKm)} km)`
+            )
+          );
+        }
       }
     } else if (booking.estimatedPriceCents !== null && booking.estimatedPriceCents !== undefined) {
       taxi.appendChild(makeEl('strong', '', 'Valor estimado: '));
@@ -1508,8 +1639,11 @@ function renderBookingServicesBreakdown(booking) {
   } else {
     summary.textContent = 'Serviços sem preço fechado no catálogo: informe o valor final.';
   }
-  if (pricing.hasTaxi && pricing.taxiCents !== null && pricing.taxiCents !== undefined) {
-    summary.textContent += ` • Táxi Pet: ${formatBRL(pricing.taxiCents)} (100% do motorista)`;
+  if (pricing.hasTaxi) {
+    summary.textContent +=
+      pricing.taxiCents !== null && pricing.taxiCents !== undefined
+        ? ` • Táxi Pet: ${formatBRL(pricing.taxiCents)} (100% do motorista)`
+        : ' • Táxi Pet: A consultar (acima da última faixa)';
   }
   ui.bookingServicesBreakdown.appendChild(summary);
 }
@@ -1524,7 +1658,7 @@ function bookingPriceHintText(booking) {
     pricing.minimumTotalCents > 0
       ? `Mínimo do catálogo: ${formatBRL(pricing.minimumTotalCents)}. `
       : '';
-  return `${minimum}Valor manual permitido porque há serviço a consultar/a partir de ou Táxi fora do raio padrão.`;
+  return `${minimum}Valor manual permitido porque há serviço a consultar/a partir de ou Táxi Pet acima da última faixa de distância (valor a consultar).`;
 }
 
 function createRoleFieldset(booking, rule) {
@@ -1565,16 +1699,17 @@ function createRoleFieldset(booking, rule) {
   }
 
   if (isDriver) {
-    const taxiCents = booking.pricing ? booking.pricing.taxiCents : null;
-    fieldset.appendChild(
-      makeEl(
-        'p',
-        'admin-muted assignment-auto-info',
-        taxiCents !== null && taxiCents !== undefined
-          ? `Repasse automático: 100% do Táxi Pet (${formatBRL(taxiCents)}), dividido entre os motoristas selecionados.`
-          : 'Repasse automático: 100% do valor do Táxi Pet, dividido entre os motoristas selecionados.'
-      )
-    );
+    const pricing = booking.pricing || {};
+    const taxiCents = pricing.taxiCents;
+    const requiresQuote = Boolean(pricing.taxiRequiresQuote) || taxiCents === null || taxiCents === undefined;
+    let infoText = 'Repasse automático: 100% do valor do Táxi Pet, dividido entre os motoristas selecionados.';
+    if (taxiCents !== null && taxiCents !== undefined) {
+      infoText = `Repasse automático: 100% do Táxi Pet (${formatBRL(taxiCents)}), dividido entre os motoristas selecionados.`;
+    } else if (requiresQuote) {
+      infoText =
+        'Táxi Pet com valor a consultar: o repasse será 100% do valor do táxi (valor final menos os serviços com preço conhecido), dividido entre os motoristas selecionados.';
+    }
+    fieldset.appendChild(makeEl('p', 'admin-muted assignment-auto-info', infoText));
   } else {
     const amountField = makeEl('div', 'admin-field assignment-role-amount');
     const amountId = `booking-role-amount-${rule.role}`;
@@ -1641,8 +1776,12 @@ function getRoleTotalCents(booking, rule, priceCents) {
     if (pricing.taxiCents !== null && pricing.taxiCents !== undefined) {
       return Math.min(pricing.taxiCents, priceCents);
     }
-    if (!pricing.servicesTotalCents) return priceCents;
-    return 0;
+    // Táxi com valor "A consultar": o táxi corresponde ao que excede os
+    // serviços com preço conhecido no valor final combinado.
+    const servicesTotalCents = Math.max(0, Number(pricing.servicesTotalCents) || 0);
+    const remainder = priceCents - servicesTotalCents;
+    if (remainder > 0) return remainder;
+    return servicesTotalCents ? 0 : priceCents;
   }
   const input = getRoleAmountInput(rule.role);
   if (!input) return 0;
@@ -1983,6 +2122,7 @@ function cacheUiElements() {
   ui.serviceForm = document.getElementById('service-form');
   ui.serviceId = document.getElementById('service-id');
   ui.serviceName = document.getElementById('service-name');
+  ui.serviceSpecies = document.getElementById('service-species');
   ui.serviceCategoryLabel = document.getElementById('service-category-label');
   ui.serviceDescription = document.getElementById('service-description');
   ui.serviceFeatures = document.getElementById('service-features');
@@ -2011,11 +2151,8 @@ function cacheUiElements() {
   ui.taxiSettingsForm = document.getElementById('taxi-settings-form');
   ui.taxiOriginAddress = document.getElementById('taxi-origin-address');
   ui.taxiOriginResolved = document.getElementById('taxi-origin-resolved');
-  ui.taxiBaseFee = document.getElementById('taxi-base-fee');
-  ui.taxiPerKm = document.getElementById('taxi-per-km');
-  ui.taxiMinimumFee = document.getElementById('taxi-minimum-fee');
-  ui.taxiMaxDistance = document.getElementById('taxi-max-distance');
-  ui.taxiRoundTrip = document.getElementById('taxi-round-trip');
+  ui.taxiTiersList = document.getElementById('taxi-tiers-list');
+  ui.taxiAddTier = document.getElementById('taxi-add-tier');
   ui.taxiPriceNote = document.getElementById('taxi-price-note');
   ui.taxiSettingsError = document.getElementById('taxi-settings-error');
   ui.taxiSaveBtn = document.getElementById('taxi-save-btn');
@@ -2082,6 +2219,7 @@ function bindEvents() {
   document.getElementById('new-service-btn').addEventListener('click', () => openServiceModal(null));
   ui.serviceForm.addEventListener('submit', handleServiceSubmit);
   ui.serviceIsTaxi.addEventListener('change', () => {
+    syncServiceSpeciesField();
     if (ui.serviceIsTaxi.checked) {
       const taxiCheckbox = document.querySelector(
         'input[name="service-category"][value="taxi"]'
@@ -2113,6 +2251,7 @@ function bindEvents() {
   });
 
   ui.taxiSettingsForm.addEventListener('submit', handleTaxiSettingsSubmit);
+  ui.taxiAddTier.addEventListener('click', addTaxiTier);
   ui.refreshBookingsBtn.addEventListener('click', loadBookings);
   ui.scheduleForm.addEventListener('submit', handleScheduleSubmit);
   ui.blockedForm.addEventListener('submit', handleBlockedSubmit);

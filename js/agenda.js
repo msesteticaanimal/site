@@ -18,6 +18,7 @@
   ];
   const MONTH_SHORT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
   const SPECIES_LABELS = { cao: 'Cão', gato: 'Gato' };
+  const SERVICE_SPECIES_LABELS = { cao: 'Cães', gato: 'Gatos', ambos: 'Cães e gatos' };
   const SIZE_LABELS = { P: 'Pequeno', M: 'Médio', G: 'Grande' };
 
   const state = {
@@ -308,6 +309,7 @@
     });
     clearInvalid($('pet-name'));
     document.querySelectorAll('.segmented.is-invalid').forEach((el) => el.classList.remove('is-invalid'));
+    syncServicesWithSpecies();
     updateSummary();
   }
 
@@ -331,6 +333,7 @@
     clearInvalid($('pet-name'));
     document.querySelectorAll('.segmented.is-invalid').forEach((el) => el.classList.remove('is-invalid'));
     markSelectedPetChip(button);
+    syncServicesWithSpecies({ announce: true });
     updateSummary();
   }
 
@@ -402,6 +405,58 @@
     return state.services.find((service) => Number(service.id) === Number(id)) || null;
   }
 
+  function selectedSpecies() {
+    const input = document.querySelector('input[name="species"]:checked');
+    return input ? input.value : '';
+  }
+
+  function serviceSupportsSpecies(service, species) {
+    if (!service) return false;
+    if (!species || service.isTaxi) return true;
+    const serviceSpecies = service.species || 'cao';
+    return serviceSpecies === 'ambos' || serviceSpecies === species;
+  }
+
+  function availableServices() {
+    const species = selectedSpecies();
+    return state.services.filter((service) => serviceSupportsSpecies(service, species));
+  }
+
+  function updateServicesSpeciesHint(removedNames = []) {
+    const hint = $('services-species-hint');
+    if (!hint) return;
+    const species = selectedSpecies();
+    let message = species
+      ? `Exibindo serviços para ${species === 'gato' ? 'gatos' : 'cães'}. O Táxi Pet está disponível para cães e gatos.`
+      : 'Selecione a espécie do pet para filtrar os serviços compatíveis.';
+    if (removedNames.length) {
+      message += ` Removido(s) da seleção por incompatibilidade: ${removedNames.join(', ')}.`;
+    }
+    hint.textContent = message;
+    hint.classList.toggle('is-error', removedNames.length > 0);
+  }
+
+  function syncServicesWithSpecies({ announce = false } = {}) {
+    const species = selectedSpecies();
+    const removed = [];
+    for (const [id, service] of state.selectedServices) {
+      if (!serviceSupportsSpecies(service, species)) {
+        state.selectedServices.delete(id);
+        removed.push(service.name);
+      }
+    }
+    state.comboActiveIndex = 0;
+    afterServicesChanged();
+    updateServicesSpeciesHint(removed);
+    if (announce && removed.length) {
+      showFeedback(
+        `${removed.join(', ')}: serviço(s) removido(s) porque não está(ão) disponível(is) para ${
+          species === 'gato' ? 'gatos' : 'cães'
+        }.`
+      );
+    }
+  }
+
   function hasSelectedTaxi() {
     return [...state.selectedServices.values()].some((service) => service.isTaxi);
   }
@@ -466,8 +521,9 @@
 
   function filteredServiceList() {
     const query = normalizeText($('services-input').value);
-    if (!query) return state.services;
-    return state.services.filter((service) => {
+    const available = availableServices();
+    if (!query) return available;
+    return available.filter((service) => {
       const haystack = normalizeText(
         `${service.name} ${service.categoryLabel || ''} ${service.description || ''}`
       );
@@ -507,7 +563,12 @@
     if (!state.filteredServices.length) {
       const empty = document.createElement('li');
       empty.className = 'combo-empty';
-      empty.textContent = 'Nenhum serviço encontrado com esse nome.';
+      const hasQuery = Boolean($('services-input').value.trim());
+      empty.textContent = hasQuery
+        ? 'Nenhum serviço encontrado com esse nome para a espécie selecionada.'
+        : selectedSpecies()
+        ? 'Nenhum serviço disponível para a espécie selecionada.'
+        : 'Nenhum serviço disponível no momento.';
       list.appendChild(empty);
       updateComboActiveDescendant();
       return;
@@ -532,7 +593,10 @@
       name.textContent = service.name;
       const meta = document.createElement('span');
       meta.className = 'combo-option-meta';
-      meta.textContent = [service.categoryLabel, service.priceLabel, service.isTaxi ? 'Táxi Pet' : '']
+      const speciesText = service.isTaxi
+        ? 'Táxi Pet • cães e gatos'
+        : SERVICE_SPECIES_LABELS[service.species || 'cao'] || '';
+      meta.textContent = [service.categoryLabel, service.priceLabel, speciesText]
         .filter(Boolean)
         .join(' • ');
       body.appendChild(name);
@@ -579,7 +643,29 @@
       const service = serviceById(id);
       if (service) state.selectedServices.set(service.id, service);
     }
+
+    // Links "Agendar" dos cards já identificam a espécie quando o serviço é
+    // exclusivo; o usuário ainda pode alterar a espécie normalmente.
+    const preselectedSpecies = [
+      ...new Set(
+        [...state.selectedServices.values()]
+          .filter((service) => !service.isTaxi)
+          .map((service) => service.species || 'cao')
+      ),
+    ];
+    if (
+      preselectedSpecies.length === 1 &&
+      preselectedSpecies[0] !== 'ambos' &&
+      !selectedSpecies()
+    ) {
+      const input = document.querySelector(
+        `input[name="species"][value="${preselectedSpecies[0]}"]`
+      );
+      if (input) input.checked = true;
+    }
+
     if (state.selectedServices.size) afterServicesChanged();
+    syncServicesWithSpecies();
   }
 
   async function loadServices() {
@@ -587,6 +673,7 @@
       const data = await apiGet('/api/services');
       state.services = Array.isArray(data.services) ? data.services : [];
       applyInitialServicesFromUrl();
+      updateServicesSpeciesHint();
       if (state.comboOpen) renderServiceOptions();
     } catch (error) {
       state.services = [];
@@ -615,9 +702,15 @@
     el.replaceChildren();
     el.hidden = false;
 
+    const requiresConsult =
+      quote.requiresConsult ||
+      quote.estimatedPriceCents === null ||
+      quote.estimatedPriceCents === undefined;
     const price = document.createElement('div');
     price.className = 'taxi-quote-price';
-    price.textContent = `Valor estimado: ${formatBRL(quote.estimatedPriceCents)}`;
+    price.textContent = requiresConsult
+      ? 'Valor do Táxi Pet: A consultar'
+      : `Valor estimado (ida e volta): ${formatBRL(quote.estimatedPriceCents)}`;
     el.appendChild(price);
 
     const route = document.createElement('div');
@@ -627,7 +720,14 @@
     route.textContent = routeText;
     el.appendChild(route);
 
-    if (quote.outsideArea) {
+    if (requiresConsult) {
+      const warning = document.createElement('div');
+      warning.className = 'taxi-quote-warning';
+      warning.textContent = `Distância acima de ${formatKm(
+        quote.maxDistanceKm || 15
+      )} km — a equipe consultará o valor do Táxi Pet.`;
+      el.appendChild(warning);
+    } else if (quote.outsideArea) {
       const warning = document.createElement('div');
       warning.className = 'taxi-quote-warning';
       warning.textContent = `Endereço fora do raio padrão de ${formatKm(
@@ -1108,6 +1208,19 @@
       markInvalid(servicesInput);
       return { error: 'Selecione ao menos um serviço desejado.', focus: servicesInput };
     }
+    const incompatible = [...state.selectedServices.values()].find(
+      (service) => !serviceSupportsSpecies(service, speciesInput.value)
+    );
+    if (incompatible) {
+      const servicesInput = $('services-input');
+      markInvalid(servicesInput);
+      return {
+        error: `O serviço “${incompatible.name}” não está disponível para ${
+          speciesInput.value === 'gato' ? 'gatos' : 'cães'
+        }. Escolha serviços compatíveis com a espécie.`,
+        focus: servicesInput,
+      };
+    }
     const hasTaxi = hasSelectedTaxi();
     const address = addressInput.value.trim();
     if (hasTaxi && address.length < 5) {
@@ -1203,8 +1316,18 @@
       const quote = booking.quote;
       let taxiText = booking.address || (quote && quote.resolvedAddress) || '';
       if (quote) {
-        taxiText += ` • Valor estimado: ${formatBRL(quote.estimatedPriceCents)}`;
-        if (quote.outsideArea) taxiText += ' (a confirmar pela equipe)';
+        const requiresConsult =
+          quote.requiresConsult ||
+          quote.estimatedPriceCents === null ||
+          quote.estimatedPriceCents === undefined;
+        if (requiresConsult) {
+          taxiText += ` • Valor do Táxi Pet: A consultar (distância acima de ${formatKm(
+            quote.maxDistanceKm || 15
+          )} km)`;
+        } else {
+          taxiText += ` • Valor estimado (ida e volta): ${formatBRL(quote.estimatedPriceCents)}`;
+          if (quote.outsideArea) taxiText += ' (a confirmar pela equipe)';
+        }
       }
       addSuccessItem(summary, 'Táxi Pet', taxiText, true);
     }
@@ -1381,6 +1504,7 @@
         const group = target.closest('.segmented');
         if (group) group.classList.remove('is-invalid');
         document.querySelectorAll('.pet-chip.is-selected').forEach((chip) => chip.classList.remove('is-selected'));
+        syncServicesWithSpecies({ announce: true });
         updateSummary();
       }
       if (target && target.name === 'size') {

@@ -9,8 +9,8 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="img/icons/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="img/icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="css/palette.css?v=20261229-1" />
-  <link rel="stylesheet" href="css/admin.css?v=20261229-1" />
+  <link rel="stylesheet" href="css/palette.css?v=20261230-1" />
+  <link rel="stylesheet" href="css/admin.css?v=20261230-1" />
 </head>
 <body class="admin-body">
   <header class="admin-topbar">
@@ -180,7 +180,8 @@
             <h2>Configuração do Táxi Pet</h2>
             <p class="admin-muted">
               O cálculo usa a rota de carro entre a origem e o endereço do cliente (OpenStreetMap + OSRM).
-              Fórmula: bandeirada + (valor por km × distância cobrada), respeitando o valor mínimo.
+              Cada faixa define um valor fixo de ida e volta pela distância da rota de ida. Acima da
+              última faixa, o valor fica “A consultar” e a equipe define o valor final na solicitação.
             </p>
           </div>
         </div>
@@ -192,34 +193,21 @@
             <small class="admin-hint" id="taxi-origin-resolved"></small>
           </div>
 
-          <div class="admin-field">
-            <label for="taxi-base-fee">Bandeirada (R$)</label>
-            <input type="text" id="taxi-base-fee" inputmode="decimal" required placeholder="8,00" />
-          </div>
-          <div class="admin-field">
-            <label for="taxi-per-km">Valor por km (R$)</label>
-            <input type="text" id="taxi-per-km" inputmode="decimal" required placeholder="2,50" />
-          </div>
-          <div class="admin-field">
-            <label for="taxi-minimum-fee">Valor mínimo (R$)</label>
-            <input type="text" id="taxi-minimum-fee" inputmode="decimal" required placeholder="12,00" />
-          </div>
-          <div class="admin-field">
-            <label for="taxi-max-distance">Raio máximo de atendimento (km)</label>
-            <input type="number" id="taxi-max-distance" min="0" max="1000" step="0.1" required placeholder="25" />
-            <small class="admin-hint">Use 0 para não limitar. Acima do raio, o site avisa que a equipe confirmará o atendimento.</small>
-          </div>
-
-          <div class="admin-field admin-field-full">
-            <label class="admin-checkbox">
-              <input type="checkbox" id="taxi-round-trip" />
-              <span>Cobrar ida e volta (multiplicar a distância da rota por 2)</span>
-            </label>
-          </div>
+          <fieldset class="admin-field admin-field-full admin-fieldset">
+            <legend>Faixas de distância (valor de ida e volta) *</legend>
+            <div class="taxi-tiers" id="taxi-tiers-list"></div>
+            <button type="button" class="btn-admin btn-admin-outline btn-admin-sm taxi-add-tier" id="taxi-add-tier">
+              + Adicionar faixa
+            </button>
+            <small class="admin-hint">
+              As faixas devem estar em ordem crescente. Ex.: até 5 km R$ 15,00; até 10 km R$ 20,00;
+              até 15 km R$ 30,00. Acima da última faixa o valor fica “A consultar”.
+            </small>
+          </fieldset>
 
           <div class="admin-field admin-field-full">
             <label for="taxi-price-note">Observação exibida junto ao valor</label>
-            <textarea id="taxi-price-note" rows="2" maxlength="250" placeholder="Ex.: Estimativa sujeita à confirmação da equipe."></textarea>
+            <textarea id="taxi-price-note" rows="2" maxlength="250" placeholder="Ex.: Valor de ida e volta por faixa de distância."></textarea>
           </div>
 
           <p class="admin-alert admin-alert-error admin-field-full" id="taxi-settings-error" role="alert" hidden></p>
@@ -344,6 +332,16 @@
           <div class="admin-field">
             <label for="service-category-label">Categoria exibida no card *</label>
             <input type="text" id="service-category-label" required minlength="2" maxlength="60" placeholder="Ex.: Banho & Spa" />
+          </div>
+
+          <div class="admin-field">
+            <label for="service-species">Espécie atendida *</label>
+            <select id="service-species" required>
+              <option value="cao">Cães</option>
+              <option value="gato">Gatos</option>
+              <option value="ambos">Cães e gatos</option>
+            </select>
+            <small class="admin-hint">O serviço aparece no site e na agenda apenas para a espécie escolhida.</small>
           </div>
 
           <fieldset class="admin-field admin-field-full admin-fieldset">
@@ -532,6 +530,6 @@
 
   <div class="admin-toast" id="admin-toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/admin.js?v=20261229-1"></script>
+  <script src="js/admin.js?v=20261230-1"></script>
 </body>
 </html>

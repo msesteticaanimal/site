@@ -14,6 +14,7 @@ function buildWhatsAppUrl(message) {
 const serviceState = {
   services: new Map(),
   activeFilter: 'todos',
+  activeSpecies: 'todos',
   quote: null,
   quoteAddress: '',
   submitting: false,
@@ -23,6 +24,13 @@ const currencyFormatter = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
   currency: 'BRL',
 });
+
+function serviceSupportsSpecies(service, species) {
+  if (!service) return false;
+  if (service.isTaxi) return true;
+  const serviceSpecies = service.species || 'cao';
+  return serviceSpecies === 'ambos' || serviceSpecies === species;
+}
 
 function formatBRL(cents) {
   return currencyFormatter.format((Number(cents) || 0) / 100);
@@ -73,6 +81,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initYear();
   initMobileNav();
   initServiceFilters();
+  initServiceSpeciesFilters();
   initGalleryFilters();
   initFaqAccordion();
   initBookingFlow();
@@ -114,9 +123,14 @@ function applyServiceFilter(filter) {
   const cards = grid.querySelectorAll('[data-service-category]');
   let visibleCount = 0;
 
+  const activeSpecies = serviceState.activeSpecies || 'todos';
+
   cards.forEach((card) => {
     const categories = (card.getAttribute('data-service-category') || '').split(/\s+/);
-    const show = filter === 'todos' || categories.includes(filter);
+    const cardSpecies = card.getAttribute('data-service-species') || 'cao';
+    const speciesMatches =
+      activeSpecies === 'todos' || cardSpecies === 'ambos' || cardSpecies === activeSpecies;
+    const show = (filter === 'todos' || categories.includes(filter)) && speciesMatches;
     card.classList.toggle('hidden', !show);
     if (show) visibleCount += 1;
   });
@@ -124,7 +138,7 @@ function applyServiceFilter(filter) {
   let emptyMessage = grid.querySelector('.services-empty');
   if (visibleCount === 0) {
     if (!emptyMessage) {
-      emptyMessage = makeElement('p', 'services-empty', 'Nenhum serviço disponível nesta categoria no momento.');
+      emptyMessage = makeElement('p', 'services-empty', 'Nenhum serviço disponível para este filtro no momento.');
       grid.appendChild(emptyMessage);
     }
     emptyMessage.hidden = false;
@@ -143,6 +157,21 @@ function initServiceFilters() {
       buttons.forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       applyServiceFilter(filter);
+    });
+  });
+}
+
+function initServiceSpeciesFilters() {
+  const buttons = document.querySelectorAll('[data-service-species-filter]');
+
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const species = btn.getAttribute('data-service-species-filter') || 'todos';
+      serviceState.activeSpecies = species;
+
+      buttons.forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      applyServiceFilter(serviceState.activeFilter);
     });
   });
 }
@@ -200,6 +229,7 @@ function createServiceCard(service) {
   article.dataset.serviceCategory = Array.isArray(service.categories)
     ? service.categories.join(' ')
     : String(service.categories || '');
+  article.dataset.serviceSpecies = service.species || (service.isTaxi ? 'ambos' : 'cao');
 
   const body = makeElement('div');
   const top = makeElement('div', 'service-top');
@@ -247,15 +277,23 @@ function renderServicesGrid(services) {
   applyServiceFilter(serviceState.activeFilter);
 }
 
+function selectedPetSpecies() {
+  const select = document.getElementById('pet-type');
+  const value = select ? select.value : '';
+  return /^\s*gato\b/i.test(value) ? 'gato' : 'cao';
+}
+
 function populateServiceSelect(services) {
   const select = document.getElementById('service-select');
   if (!select) return;
 
   const previousValue = select.value;
+  const species = selectedPetSpecies();
+  const available = services.filter((service) => serviceSupportsSpecies(service, species));
   select.replaceChildren();
 
-  if (!services.length) {
-    const option = makeElement('option', '', 'Nenhum serviço disponível no momento');
+  if (!available.length) {
+    const option = makeElement('option', '', 'Nenhum serviço disponível para esta espécie');
     option.value = '';
     option.disabled = true;
     option.selected = true;
@@ -266,15 +304,18 @@ function populateServiceSelect(services) {
   }
 
   select.disabled = false;
-  services.forEach((service) => {
+  available.forEach((service) => {
     const option = makeElement('option', '', service.name);
     option.value = String(service.id);
+    option.dataset.species = service.species || (service.isTaxi ? 'ambos' : 'cao');
     if (service.isTaxi) option.dataset.taxi = 'true';
     select.appendChild(option);
   });
 
-  if (services.some((service) => String(service.id) === previousValue)) {
+  if (available.some((service) => String(service.id) === previousValue)) {
     select.value = previousValue;
+  } else {
+    select.value = String(available[0].id);
   }
   syncTaxiFields();
 }
@@ -309,20 +350,31 @@ function buildStateFromStaticMarkup() {
   if (!select || !grid) return;
 
   serviceState.services.clear();
-  select.querySelectorAll('option').forEach((option) => {
-    const id = Number(option.value);
+  grid.querySelectorAll('[data-service-id]').forEach((card) => {
+    const id = Number(card.dataset.serviceId);
     if (!Number.isInteger(id) || id <= 0) return;
 
-    const card = grid.querySelector(`[data-service-id="${id}"]`);
-    const categories = card ? (card.dataset.serviceCategory || '').split(/\s+/).filter(Boolean) : [];
+    const categories = (card.dataset.serviceCategory || '').split(/\s+/).filter(Boolean);
+    const option = select.querySelector(`option[value="${id}"]`);
+    const isTaxi =
+      card.dataset.taxi === 'true' ||
+      (option && option.dataset.taxi === 'true') ||
+      categories.includes('taxi');
+    const species =
+      card.dataset.serviceSpecies ||
+      (option && option.dataset.species) ||
+      (isTaxi ? 'ambos' : 'cao');
+    const heading = card.querySelector('h3');
+    const name = heading ? heading.textContent.trim() : option ? option.textContent.trim() : '';
     serviceState.services.set(id, {
       id,
-      name: option.textContent.trim(),
-      isTaxi: option.dataset.taxi === 'true' || categories.includes('taxi'),
+      name,
+      species,
+      isTaxi,
       categories,
     });
   });
-  syncTaxiFields();
+  populateServiceSelect(Array.from(serviceState.services.values()));
 }
 
 /* --------------------------------------------------------------------------
@@ -381,11 +433,29 @@ function renderQuote(quote) {
   summary.appendChild(document.createTextNode(`${quote.durationMin} min`));
   quoteEl.appendChild(summary);
 
+  const requiresConsult =
+    quote.requiresConsult ||
+    quote.estimatedPriceCents === null ||
+    quote.estimatedPriceCents === undefined;
   quoteEl.appendChild(
-    makeElement('div', 'taxi-quote-price', `Valor estimado: ${formatBRL(quote.estimatedPriceCents)}`)
+    makeElement(
+      'div',
+      'taxi-quote-price',
+      requiresConsult
+        ? 'Valor estimado: A consultar'
+        : `Valor estimado (ida e volta): ${formatBRL(quote.estimatedPriceCents)}`
+    )
   );
 
-  if (quote.outsideArea) {
+  if (requiresConsult) {
+    quoteEl.appendChild(
+      makeElement(
+        'div',
+        'taxi-quote-warning',
+        `Distância acima de ${formatKm(quote.maxDistanceKm || 15)} km. O valor do Táxi Pet será consultado pela equipe.`
+      )
+    );
+  } else if (quote.outsideArea) {
     quoteEl.appendChild(
       makeElement(
         'div',
@@ -452,6 +522,15 @@ function initBookingFlow() {
     });
   }
 
+  const petTypeSelect = document.getElementById('pet-type');
+  if (petTypeSelect) {
+    petTypeSelect.addEventListener('change', () => {
+      populateServiceSelect(Array.from(serviceState.services.values()));
+      showFeedback('');
+      if (fallbackLink) fallbackLink.hidden = true;
+    });
+  }
+
   if (taxiAddress) {
     taxiAddress.addEventListener('input', () => {
       if (serviceState.quote && taxiAddress.value.trim() !== serviceState.quoteAddress) {
@@ -478,9 +557,13 @@ function initBookingFlow() {
 
       try {
         const quote = await requestTaxiQuoteFromApi(address);
+        const requiresConsult =
+          quote.requiresConsult ||
+          quote.estimatedPriceCents === null ||
+          quote.estimatedPriceCents === undefined;
         showFeedback(
-          quote.outsideArea
-            ? 'Distância calculada. O endereço está fora do raio padrão; a equipe confirmará o atendimento.'
+          requiresConsult
+            ? 'Distância calculada. Acima de 15 km, o valor do Táxi Pet será consultado pela equipe.'
             : 'Distância e valor estimado calculados com sucesso.'
         );
       } catch (error) {

@@ -17,6 +17,7 @@ const ROLES = ['banhista', 'tosador', 'motorista'];
 const ROLE_LABELS = { banhista: 'Banhista', tosador: 'Tosador', motorista: 'Motorista' };
 const COMMISSION_TYPES = ['percent', 'fixed'];
 
+const SERVICE_SPECIES = ['cao', 'gato', 'ambos'];
 const SPECIES_LABELS = { cao: 'Cão', gato: 'Gato' };
 const SIZE_LABELS = { P: 'Pequeno', M: 'Médio', G: 'Grande' };
 const WEEKDAY_NAMES = [
@@ -45,8 +46,13 @@ const LOCAL_UTC_OFFSET_MS = -3 * 60 * 60 * 1000;
 const GEO_USER_AGENT = 'MSesteticaAnimal/1.0 (+https://msesteticaanimal.com.br)';
 
 const DEFAULT_ORIGIN_ADDRESS = 'Av. Presidente Getúlio Vargas, 2779 - Bela Vista, Alvorada/RS, Brasil';
+const DEFAULT_TAXI_TIERS = [
+  { maxKm: 5, priceCents: 1500 },
+  { maxKm: 10, priceCents: 2000 },
+  { maxKm: 15, priceCents: 3000 },
+];
 const DEFAULT_PRICE_NOTE =
-  'Estimativa calculada pela rota de carro. O valor final será confirmado pela equipe.';
+  'Valor de ida e volta por faixa de distância. Acima de 15 km, a equipe consultará o valor.';
 
 const BASE_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -338,6 +344,24 @@ function isTaxiService(service) {
   );
 }
 
+function normalizeServiceSpecies(value, isTaxi = false) {
+  const species = String(value || '').trim().toLowerCase();
+  if (isTaxi) return 'ambos';
+  return SERVICE_SPECIES.includes(species) ? species : 'cao';
+}
+
+function serviceSupportsSpecies(service, species) {
+  if (!service) return false;
+  if (isTaxiService(service)) return true;
+  const target = String(species || '').trim().toLowerCase();
+  const serviceSpecies = normalizeServiceSpecies(service.species);
+  return serviceSpecies === 'ambos' || serviceSpecies === target;
+}
+
+function speciesFromPetType(petType) {
+  return /^\s*gato\b/i.test(String(petType || '')) ? 'gato' : 'cao';
+}
+
 function toCentsOrNull(value) {
   if (value === null || value === undefined || value === '') return null;
   const number = Number(value);
@@ -407,6 +431,7 @@ function pricingSummary(pricing) {
   return {
     hasTaxi: pricing.hasTaxi,
     taxiCents: pricing.taxiCents,
+    taxiRequiresQuote: pricing.hasTaxi && pricing.taxiCents === null,
     servicesTotalCents: pricing.servicesTotalCents,
     minimumTotalCents: pricing.minimumTotalCents,
     catalogTotalCents: pricing.catalogTotalCents,
@@ -417,8 +442,12 @@ function pricingSummary(pricing) {
 function getTaxiPayoutCents(pricing, priceCents) {
   if (!pricing || !pricing.hasTaxi) return 0;
   if (pricing.taxiCents !== null) return Math.min(pricing.taxiCents, priceCents);
-  if (!pricing.servicesTotalCents) return priceCents;
-  return 0;
+  // Táxi com valor "A consultar": o valor do táxi é o que excede os serviços
+  // conhecidos do catálogo no valor final combinado.
+  const servicesTotalCents = Math.max(0, Number(pricing.servicesTotalCents) || 0);
+  const remainder = priceCents - servicesTotalCents;
+  if (remainder > 0) return remainder;
+  return servicesTotalCents ? 0 : priceCents;
 }
 
 function validateBookingPrice(pricing, priceCents) {
@@ -914,6 +943,7 @@ function rowToService(row, admin = false, roleRows = []) {
   const service = {
     id: row.id,
     name: row.name,
+    species: normalizeServiceSpecies(row.species, Boolean(row.is_taxi)),
     categoryLabel: row.category_label,
     categories: String(row.categories || '')
       .split(/\s+/)
@@ -961,6 +991,12 @@ function parseServicePayload(body) {
     throw new HttpError(400, 'Selecione ao menos uma categoria.');
   }
 
+  const rawSpecies = String(body.species || '').trim().toLowerCase();
+  if (!isTaxi && rawSpecies && !SERVICE_SPECIES.includes(rawSpecies)) {
+    throw new HttpError(400, 'Espécie atendida inválida. Escolha cães, gatos ou ambos.');
+  }
+  const species = normalizeServiceSpecies(rawSpecies, isTaxi);
+
   const description = cleanText(body.description, 'Descrição', { max: 1000 });
   const rawFeatures = Array.isArray(body.features)
     ? body.features
@@ -982,6 +1018,7 @@ function parseServicePayload(body) {
 
   return {
     name,
+    species,
     categoryLabel,
     categories: categories.join(' '),
     description,
@@ -1175,26 +1212,48 @@ function toNumberOrNull(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+function defaultTaxiTiers() {
+  return DEFAULT_TAXI_TIERS.map((tier) => ({ ...tier }));
+}
+
+function normalizeTaxiTiers(value) {
+  if (!Array.isArray(value) || !value.length || value.length > 10) return null;
+  const tiers = [];
+  let previousMax = 0;
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const maxKm = Number(item.maxKm ?? item.max_km);
+    const priceCents = Number(item.priceCents ?? item.price_cents);
+    if (!Number.isFinite(maxKm) || maxKm <= previousMax || maxKm > 1000) return null;
+    if (!Number.isInteger(priceCents) || priceCents < 0 || priceCents > 100000000) return null;
+    tiers.push({ maxKm: round2(maxKm), priceCents });
+    previousMax = maxKm;
+  }
+  return tiers;
+}
+
 async function getTaxiSettings(env) {
   const rows = await env.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'taxi_%'").all();
   const map = {};
   for (const row of rows.results || []) map[row.key] = row.value;
 
-  const numeric = (key, fallback) => {
-    const parsed = toNumberOrNull(map[key]);
-    return parsed === null ? fallback : parsed;
-  };
+  let tiers = defaultTaxiTiers();
+  if (map.taxi_tiers !== undefined) {
+    try {
+      const parsed = normalizeTaxiTiers(JSON.parse(map.taxi_tiers));
+      if (parsed) tiers = parsed;
+    } catch {
+      tiers = defaultTaxiTiers();
+    }
+  }
 
   return {
     originAddress: map.taxi_origin_address || DEFAULT_ORIGIN_ADDRESS,
     originLat: toNumberOrNull(map.taxi_origin_lat),
     originLng: toNumberOrNull(map.taxi_origin_lng),
     originResolved: map.taxi_origin_resolved || '',
-    baseFeeCents: Math.round(numeric('taxi_base_fee_cents', 800)),
-    perKmCents: Math.round(numeric('taxi_per_km_cents', 250)),
-    minimumFeeCents: Math.round(numeric('taxi_minimum_fee_cents', 1200)),
-    roundTrip: map.taxi_round_trip === undefined ? true : map.taxi_round_trip === '1',
-    maxDistanceKm: numeric('taxi_max_distance_km', 25),
+    tiers,
+    maxDistanceKm: tiers[tiers.length - 1].maxKm,
     priceNote: map.taxi_price_note === undefined ? DEFAULT_PRICE_NOTE : map.taxi_price_note,
   };
 }
@@ -1601,11 +1660,13 @@ async function computeTaxiQuote(env, address) {
   );
 
   const oneWayKm = round2(route.distanceM / 1000);
-  const factor = settings.roundTrip ? 2 : 1;
-  const billedKm = round2(oneWayKm * factor);
-  const rawPrice = settings.baseFeeCents + Math.round(settings.perKmCents * billedKm);
-  const estimatedPriceCents = Math.max(settings.minimumFeeCents, rawPrice);
-  const outsideArea = settings.maxDistanceKm > 0 && oneWayKm > settings.maxDistanceKm;
+  // O valor da tabela já cobre a ida e volta; a faixa é definida pela distância
+  // da rota de ida entre a loja e o endereço do cliente.
+  const billedKm = round2(oneWayKm * 2);
+  const maxDistanceKm = settings.tiers[settings.tiers.length - 1].maxKm;
+  const matchedTier = settings.tiers.find((tier) => oneWayKm <= tier.maxKm) || null;
+  const estimatedPriceCents = matchedTier ? matchedTier.priceCents : null;
+  const requiresConsult = estimatedPriceCents === null;
 
   return {
     address: destination.query,
@@ -1618,16 +1679,16 @@ async function computeTaxiQuote(env, address) {
       lng: originLng,
     },
     distanceKm: round2(oneWayKm),
-    billedDistanceKm: round2(billedKm),
+    billedDistanceKm: billedKm,
     durationMin: Math.round(route.durationS / 60),
-    roundTrip: settings.roundTrip,
-    baseFeeCents: settings.baseFeeCents,
-    perKmCents: settings.perKmCents,
-    minimumFeeCents: settings.minimumFeeCents,
-    computedPriceCents: rawPrice,
+    roundTrip: true,
+    tiers: settings.tiers,
+    tierMaxKm: matchedTier ? matchedTier.maxKm : null,
+    computedPriceCents: estimatedPriceCents,
     estimatedPriceCents,
-    outsideArea,
-    maxDistanceKm: settings.maxDistanceKm,
+    requiresConsult,
+    outsideArea: requiresConsult,
+    maxDistanceKm,
     priceNote: settings.priceNote,
   };
 }
@@ -1636,16 +1697,21 @@ async function computeTaxiQuote(env, address) {
    Handlers públicos
    -------------------------------------------------------------------------- */
 
-async function handlePublicServices(env) {
+async function handlePublicServices(env, url) {
   const rows = await env.DB.prepare(
     'SELECT * FROM services WHERE active = 1 ORDER BY sort_order ASC, id ASC'
   ).all();
+  const requestedSpecies = String((url && url.searchParams.get('species')) || '')
+    .trim()
+    .toLowerCase();
+  const speciesFilter = SPECIES_LABELS[requestedSpecies] ? requestedSpecies : '';
+  const services = (rows.results || [])
+    .map((row) => rowToService(row, false))
+    .filter((service) => !speciesFilter || serviceSupportsSpecies(service, speciesFilter));
 
-  return json(
-    { ok: true, services: (rows.results || []).map((row) => rowToService(row, false)) },
-    200,
-    { 'Cache-Control': 'public, max-age=30' }
-  );
+  return json({ ok: true, services }, 200, {
+    'Cache-Control': 'public, max-age=30',
+  });
 }
 
 async function handleTaxiQuote(request, env) {
@@ -1830,18 +1896,24 @@ function buildBookingWhatsAppMessage(booking) {
     const quote = booking.quote;
     lines.push(`• Táxi Pet — Endereço: ${quote.resolvedAddress || booking.address}`);
     const billedText = quote.roundTrip
-      ? ` | Distância cobrada (ida e volta): ${formatKm(quote.billedDistanceKm)} km`
+      ? ` | Distância ida e volta: ${formatKm(quote.billedDistanceKm)} km`
       : '';
     lines.push(`• Distância (ida): ${formatKm(quote.distanceKm)} km${billedText}`);
     lines.push(`• Tempo estimado de rota: ${quote.durationMin} min`);
-    if (quote.outsideArea) {
+    if (quote.requiresConsult || quote.estimatedPriceCents === null || quote.estimatedPriceCents === undefined) {
+      lines.push(
+        `• Valor do Táxi Pet: A consultar (distância acima de ${formatKm(
+          quote.maxDistanceKm || 15
+        )} km — solicito avaliação da equipe)`
+      );
+    } else if (quote.outsideArea) {
       lines.push(
         `• Valor estimado: ${formatBRL(quote.estimatedPriceCents)} (endereço fora do raio padrão de ${formatKm(
           quote.maxDistanceKm
         )} km — solicito avaliação da equipe)`
       );
     } else {
-      lines.push(`• Valor estimado do Táxi Pet: ${formatBRL(quote.estimatedPriceCents)}`);
+      lines.push(`• Valor estimado do Táxi Pet (ida e volta): ${formatBRL(quote.estimatedPriceCents)}`);
     }
   }
 
@@ -1919,6 +1991,14 @@ async function handleCreateAgendaBooking(request, env, url) {
     );
   }
   const services = serviceIds.map((id) => serviceById.get(id));
+  const incompatible = services.find((service) => !serviceSupportsSpecies(service, species));
+  if (incompatible) {
+    throw new HttpError(
+      400,
+      `O serviço “${incompatible.name}” não está disponível para ${SPECIES_LABELS[species].toLowerCase()}.`,
+      'SERVICE_SPECIES_MISMATCH'
+    );
+  }
   const hasTaxi = services.some((service) => service.isTaxi);
   let address = '';
   if (hasTaxi) {
@@ -2311,6 +2391,14 @@ async function handleCreateBooking(request, env, url) {
     throw new HttpError(400, 'O serviço selecionado não está disponível.');
   }
   const service = rowToService(serviceRow, true);
+  const species = speciesFromPetType(petType);
+  if (!serviceSupportsSpecies(service, species)) {
+    throw new HttpError(
+      400,
+      `O serviço “${service.name}” não está disponível para ${SPECIES_LABELS[species].toLowerCase()}.`,
+      'SERVICE_SPECIES_MISMATCH'
+    );
+  }
 
   let address = '';
   let quote = null;
@@ -2339,8 +2427,8 @@ async function handleCreateBooking(request, env, url) {
       `INSERT INTO bookings
          (tutor_name, pet_name, pet_type, service_id, service_name, preferred_period, pet_breed, notes,
           address, distance_km, billed_distance_km, duration_min, estimated_price_cents, quote_json,
-          status, created_at, updated_at, phone, phone_normalized, source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          status, created_at, updated_at, phone, phone_normalized, pet_species, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       tutorName,
       petName,
@@ -2361,6 +2449,7 @@ async function handleCreateBooking(request, env, url) {
       now,
       phone ? phone.display : '',
       phone ? phone.normalized : '',
+      species,
       'site'
     ),
     env.DB.prepare(
@@ -2583,11 +2672,12 @@ async function handleAdminServices(request, env, url) {
     const [result] = await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO services
-           (name, category_label, categories, description, features, price_label, badge,
+           (name, species, category_label, categories, description, features, price_label, badge,
             featured, is_taxi, active, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         payload.name,
+        payload.species,
         payload.categoryLabel,
         payload.categories,
         payload.description,
@@ -2629,12 +2719,13 @@ async function handleAdminServices(request, env, url) {
     const statements = [
       env.DB.prepare(
         `UPDATE services
-            SET name = ?, category_label = ?, categories = ?, description = ?, features = ?,
-                price_label = ?, badge = ?, featured = ?, is_taxi = ?, active = ?,
+            SET name = ?, species = ?, category_label = ?, categories = ?, description = ?,
+                features = ?, price_label = ?, badge = ?, featured = ?, is_taxi = ?, active = ?,
                 sort_order = ?, updated_at = ?
           WHERE id = ?`
       ).bind(
         payload.name,
+        payload.species,
         payload.categoryLabel,
         payload.categories,
         payload.description,
@@ -2694,14 +2785,14 @@ async function handleAdminTaxiSettings(request, env, url) {
       min: 5,
       max: 250,
     });
-    const baseFeeCents = parseCents(body.baseFeeCents, 'Valor da bandeirada');
-    const perKmCents = parseCents(body.perKmCents, 'Valor por km');
-    const minimumFeeCents = parseCents(body.minimumFeeCents, 'Valor mínimo');
-    const maxDistanceKm = parseNumber(body.maxDistanceKm, 'Raio máximo de atendimento', {
-      min: 0,
-      max: 1000,
-    });
-    const roundTrip = Boolean(body.roundTrip);
+    const tiers = normalizeTaxiTiers(body.tiers);
+    if (!tiers) {
+      throw new HttpError(
+        400,
+        'Informe as faixas de distância em ordem crescente, com distâncias e valores válidos.',
+        'INVALID_TAXI_TIERS'
+      );
+    }
     const priceNote = cleanText(body.priceNote, 'Observação do cálculo', { max: 250 });
 
     let originLat = current.originLat;
@@ -2723,11 +2814,8 @@ async function handleAdminTaxiSettings(request, env, url) {
       ['taxi_origin_lat', String(originLat)],
       ['taxi_origin_lng', String(originLng)],
       ['taxi_origin_resolved', originResolved],
-      ['taxi_base_fee_cents', String(baseFeeCents)],
-      ['taxi_per_km_cents', String(perKmCents)],
-      ['taxi_minimum_fee_cents', String(minimumFeeCents)],
-      ['taxi_round_trip', roundTrip ? '1' : '0'],
-      ['taxi_max_distance_km', String(maxDistanceKm)],
+      ['taxi_tiers', JSON.stringify(tiers)],
+      ['taxi_max_distance_km', String(tiers[tiers.length - 1].maxKm)],
       ['taxi_price_note', priceNote],
     ];
 
@@ -3270,7 +3358,7 @@ async function handleApi(request, env, url) {
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     // Rotas públicas
-    if (path === '/api/services' && method === 'GET') return await handlePublicServices(env);
+    if (path === '/api/services' && method === 'GET') return await handlePublicServices(env, url);
     if (path === '/api/taxi/quote' && method === 'POST') return await handleTaxiQuote(request, env);
     if (path === '/api/bookings' && method === 'POST') {
       return await handleCreateBooking(request, env, url);

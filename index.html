@@ -11,8 +11,8 @@
   <link rel="apple-touch-icon" sizes="180x180" href="img/icons/apple-touch-icon.png" />
   <link rel="manifest" href="site.webmanifest" />
   <meta name="theme-color" content="#060504" />
-  <link rel="stylesheet" href="css/palette.css?v=20261229-1" />
-  <link rel="stylesheet" href="css/styles.css?v=20261229-1" />
+  <link rel="stylesheet" href="css/palette.css?v=20261230-1" />
+  <link rel="stylesheet" href="css/styles.css?v=20261230-1" />
 </head>
 <body>
   <!-- =======================================================================
@@ -109,6 +109,12 @@
           </p>
         </div>
 
+        <div class="filter-bar" role="group" aria-label="Filtrar serviços por espécie">
+          <button type="button" class="filter-btn active" data-service-species-filter="todos">Cães e gatos</button>
+          <button type="button" class="filter-btn" data-service-species-filter="cao">Cães</button>
+          <button type="button" class="filter-btn" data-service-species-filter="gato">Gatos</button>
+        </div>
+
         <div class="filter-bar" role="group" aria-label="Filtrar serviços por categoria">
           <button type="button" class="filter-btn active" data-service-filter="todos">Todos</button>
           <button type="button" class="filter-btn" data-service-filter="banho">Banho</button>
@@ -118,7 +124,7 @@
         </div>
 
         <div class="services-grid" id="services-grid">
-          <article class="service-card" data-service-id="8" data-service-category="banho">
+          <article class="service-card" data-service-id="8" data-service-species="cao" data-service-category="banho">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho</span>
@@ -137,7 +143,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="9" data-service-category="banho">
+          <article class="service-card" data-service-id="9" data-service-species="cao" data-service-category="banho">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho</span>
@@ -156,7 +162,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="10" data-service-category="banho">
+          <article class="service-card" data-service-id="10" data-service-species="cao" data-service-category="banho">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho</span>
@@ -175,7 +181,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="11" data-service-category="banho">
+          <article class="service-card" data-service-id="11" data-service-species="cao" data-service-category="banho">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho</span>
@@ -194,7 +200,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="12" data-service-category="banho">
+          <article class="service-card" data-service-id="12" data-service-species="cao" data-service-category="banho">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho</span>
@@ -213,7 +219,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="13" data-service-category="banho">
+          <article class="service-card" data-service-id="13" data-service-species="cao" data-service-category="banho">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho</span>
@@ -232,7 +238,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="14" data-service-category="banho">
+          <article class="service-card" data-service-id="14" data-service-species="cao" data-service-category="banho">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho</span>
@@ -251,7 +257,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="15" data-service-category="banho">
+          <article class="service-card" data-service-id="15" data-service-species="cao" data-service-category="banho">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho</span>
@@ -270,7 +276,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="16" data-service-category="banho">
+          <article class="service-card" data-service-id="16" data-service-species="cao" data-service-category="banho">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho</span>
@@ -289,7 +295,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="17" data-service-category="banho">
+          <article class="service-card" data-service-id="17" data-service-species="cao" data-service-category="banho">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho</span>
@@ -308,7 +314,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="18" data-service-category="tosa">
+          <article class="service-card" data-service-id="18" data-service-species="cao" data-service-category="tosa">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho + Tosa</span>
@@ -328,7 +334,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="19" data-service-category="tosa">
+          <article class="service-card" data-service-id="19" data-service-species="cao" data-service-category="tosa">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho + Tosa</span>
@@ -348,7 +354,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="20" data-service-category="tosa">
+          <article class="service-card" data-service-id="20" data-service-species="cao" data-service-category="tosa">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho + Tosa</span>
@@ -368,7 +374,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="21" data-service-category="tosa">
+          <article class="service-card" data-service-id="21" data-service-species="cao" data-service-category="tosa">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho + Tosa</span>
@@ -388,7 +394,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="22" data-service-category="tosa">
+          <article class="service-card" data-service-id="22" data-service-species="cao" data-service-category="tosa">
             <div>
               <div class="service-top">
                 <span class="service-cat">Banho + Tosa</span>
@@ -407,7 +413,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="23" data-service-category="higiene">
+          <article class="service-card" data-service-id="23" data-service-species="cao" data-service-category="higiene">
             <div>
               <div class="service-top">
                 <span class="service-cat">Higiene</span>
@@ -426,7 +432,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="24" data-service-category="higiene">
+          <article class="service-card" data-service-id="24" data-service-species="cao" data-service-category="higiene">
             <div>
               <div class="service-top">
                 <span class="service-cat">Hidratação</span>
@@ -445,7 +451,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="25" data-service-category="higiene">
+          <article class="service-card" data-service-id="25" data-service-species="cao" data-service-category="higiene">
             <div>
               <div class="service-top">
                 <span class="service-cat">Hidratação</span>
@@ -464,7 +470,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="26" data-service-category="higiene">
+          <article class="service-card" data-service-id="26" data-service-species="cao" data-service-category="higiene">
             <div>
               <div class="service-top">
                 <span class="service-cat">Adicional</span>
@@ -483,7 +489,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="27" data-service-category="higiene">
+          <article class="service-card" data-service-id="27" data-service-species="cao" data-service-category="higiene">
             <div>
               <div class="service-top">
                 <span class="service-cat">Adicional</span>
@@ -502,7 +508,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="28" data-service-category="higiene">
+          <article class="service-card" data-service-id="28" data-service-species="cao" data-service-category="higiene">
             <div>
               <div class="service-top">
                 <span class="service-cat">Adicional</span>
@@ -521,7 +527,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="29" data-service-category="higiene">
+          <article class="service-card" data-service-id="29" data-service-species="cao" data-service-category="higiene">
             <div>
               <div class="service-top">
                 <span class="service-cat">Adicional</span>
@@ -540,7 +546,7 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="30" data-service-category="higiene">
+          <article class="service-card" data-service-id="30" data-service-species="cao" data-service-category="higiene">
             <div>
               <div class="service-top">
                 <span class="service-cat">Taxa</span>
@@ -559,22 +565,79 @@
             </div>
           </article>
 
-          <article class="service-card" data-service-id="7" data-service-category="taxi" data-taxi="true">
+          <article class="service-card" data-service-id="31" data-service-species="gato" data-service-category="banho">
+            <div>
+              <div class="service-top">
+                <span class="service-cat">Banho</span>
+              </div>
+              <h3>Banho — Gato</h3>
+              <p>Banho completo para gatos, com manejo calmo e produtos suaves. Inclui limpeza dos ouvidos, corte de unha e secagem cuidadosa.</p>
+              <ul class="service-list">
+                <li>Manejo tranquilo e ambiente silencioso</li>
+                <li>Limpeza dos ouvidos e corte de unha</li>
+                <li>Secagem cuidadosa e produtos suaves</li>
+              </ul>
+            </div>
+            <div class="service-footer">
+              <span class="service-price">R$ 80,00</span>
+              <a href="/agenda?servico=31" class="btn btn-gold btn-sm">Agendar</a>
+            </div>
+          </article>
+
+          <article class="service-card" data-service-id="32" data-service-species="gato" data-service-category="tosa">
+            <div>
+              <div class="service-top">
+                <span class="service-cat">Banho + Tosa</span>
+              </div>
+              <h3>Banho e Tosa Verão — Gato</h3>
+              <p>Banho completo e tosa verão para gatos, com lâmina 10 ou 7 e tosa higiênica.</p>
+              <ul class="service-list">
+                <li>Tosa com lâmina 10 ou 7</li>
+                <li>Inclui banho completo e tosa higiênica</li>
+                <li>Manejo tranquilo para gatos</li>
+              </ul>
+            </div>
+            <div class="service-footer">
+              <span class="service-price">R$ 119,99</span>
+              <a href="/agenda?servico=32" class="btn btn-gold btn-sm">Agendar</a>
+            </div>
+          </article>
+
+          <article class="service-card" data-service-id="33" data-service-species="gato" data-service-category="tosa">
+            <div>
+              <div class="service-top">
+                <span class="service-cat">Banho + Tosa</span>
+              </div>
+              <h3>Banho e Tosa Meia Estação — Gato</h3>
+              <p>Banho completo e tosa meia estação para gatos, com lâmina 4 e tosa higiênica.</p>
+              <ul class="service-list">
+                <li>Tosa com lâmina 4</li>
+                <li>Inclui banho completo e tosa higiênica</li>
+                <li>Manejo tranquilo para gatos</li>
+              </ul>
+            </div>
+            <div class="service-footer">
+              <span class="service-price">R$ 139,90</span>
+              <a href="/agenda?servico=33" class="btn btn-gold btn-sm">Agendar</a>
+            </div>
+          </article>
+
+          <article class="service-card" data-service-id="7" data-service-species="ambos" data-service-category="taxi" data-taxi="true">
             <div>
               <div class="service-top">
                 <span class="service-cat">Táxi Pet</span>
                 <span class="vip-badge">Novo</span>
               </div>
               <h3>Táxi Pet</h3>
-              <p>Busca e leva seu pet com conforto e segurança até a MS Estética Animal. O valor é calculado conforme a distância entre a nossa loja e o endereço informado.</p>
+              <p>Busca e leva seu pet com conforto e segurança até a MS Estética Animal. Valor fixo de ida e volta por faixa de distância: até 5 km R$ 15,00, até 10 km R$ 20,00 e até 15 km R$ 30,00. Acima de 15 km, a equipe consulta o valor.</p>
               <ul class="service-list">
                 <li>Busca e entrega do pet em casa</li>
-                <li>Valor calculado pela distância real da rota</li>
-                <li>Atendimento com hora agendada</li>
+                <li>Valor fixo de ida e volta por faixa de distância</li>
+                <li>Acima de 15 km o valor é consultado pela equipe</li>
               </ul>
             </div>
             <div class="service-footer">
-              <span class="service-price">Calculado pela distância</span>
+              <span class="service-price">A partir de R$ 15,00</span>
               <a href="/agenda?servico=7" class="btn btn-gold btn-sm">Agendar</a>
             </div>
           </article>
@@ -789,7 +852,7 @@
                 <span class="faq-icon" aria-hidden="true">+</span>
               </button>
               <div class="faq-panel">
-                Selecione “Táxi Pet” na agenda online ou no formulário e informe seu endereço completo. O sistema consulta a rota no mapa, mostra a distância e o valor estimado (ida e volta), e registra o pedido junto com sua solicitação.
+                Selecione “Táxi Pet” na agenda online ou no formulário e informe seu endereço completo. O sistema consulta a rota no mapa e aplica o valor fixo de ida e volta por faixa de distância: até 5 km R$ 15,00, até 10 km R$ 20,00 e até 15 km R$ 30,00. Acima de 15 km, a equipe consulta o valor.
               </div>
             </div>
           </div>
@@ -912,30 +975,33 @@
               <div class="form-field">
                 <label for="service-select">Serviço Desejado</label>
                 <select id="service-select" name="serviceId" required>
-                  <option value="8">Banho — Pequeno (pelo curto/ralo)</option>
-                  <option value="9">Banho — Pequeno (pelo longo)</option>
-                  <option value="10">Banho — Médio (pelo curto/ralo)</option>
-                  <option value="11">Banho — Médio (pelo longo)</option>
-                  <option value="12">Banho — Grande (pelo curto/ralo)</option>
-                  <option value="13">Banho — Grande (pelo longo)</option>
-                  <option value="14">Banho — Golden Retriever</option>
-                  <option value="15">Banho — Husky Siberiano</option>
-                  <option value="16">Banho — Border Collie</option>
-                  <option value="17">Banho — Outras raças</option>
-                  <option value="18">Banho + Tosa Verão — Pequeno</option>
-                  <option value="19">Banho + Tosa Verão — Médio</option>
-                  <option value="20">Banho + Tosa Meia Estação — Pequeno</option>
-                  <option value="21">Banho + Tosa Meia Estação — Médio</option>
-                  <option value="22">Banho + Tosa Tesoura</option>
-                  <option value="23">Tosa Higiênica</option>
-                  <option value="24">Hidratação — P/M</option>
-                  <option value="25">Hidratação — G</option>
-                  <option value="26">Remoção de Nó</option>
-                  <option value="27">Carding — P/M</option>
-                  <option value="28">Carding — G</option>
-                  <option value="29">Corte de Unha</option>
-                  <option value="30">Taxa Antiparasitários</option>
-                  <option value="7" data-taxi="true">Táxi Pet</option>
+                  <option value="8" data-species="cao">Banho — Pequeno (pelo curto/ralo)</option>
+                  <option value="9" data-species="cao">Banho — Pequeno (pelo longo)</option>
+                  <option value="10" data-species="cao">Banho — Médio (pelo curto/ralo)</option>
+                  <option value="11" data-species="cao">Banho — Médio (pelo longo)</option>
+                  <option value="12" data-species="cao">Banho — Grande (pelo curto/ralo)</option>
+                  <option value="13" data-species="cao">Banho — Grande (pelo longo)</option>
+                  <option value="14" data-species="cao">Banho — Golden Retriever</option>
+                  <option value="15" data-species="cao">Banho — Husky Siberiano</option>
+                  <option value="16" data-species="cao">Banho — Border Collie</option>
+                  <option value="17" data-species="cao">Banho — Outras raças</option>
+                  <option value="18" data-species="cao">Banho + Tosa Verão — Pequeno</option>
+                  <option value="19" data-species="cao">Banho + Tosa Verão — Médio</option>
+                  <option value="20" data-species="cao">Banho + Tosa Meia Estação — Pequeno</option>
+                  <option value="21" data-species="cao">Banho + Tosa Meia Estação — Médio</option>
+                  <option value="22" data-species="cao">Banho + Tosa Tesoura</option>
+                  <option value="23" data-species="cao">Tosa Higiênica</option>
+                  <option value="24" data-species="cao">Hidratação — P/M</option>
+                  <option value="25" data-species="cao">Hidratação — G</option>
+                  <option value="26" data-species="cao">Remoção de Nó</option>
+                  <option value="27" data-species="cao">Carding — P/M</option>
+                  <option value="28" data-species="cao">Carding — G</option>
+                  <option value="29" data-species="cao">Corte de Unha</option>
+                  <option value="30" data-species="cao">Taxa Antiparasitários</option>
+                  <option value="31" data-species="gato">Banho — Gato</option>
+                  <option value="32" data-species="gato">Banho e Tosa Verão — Gato</option>
+                  <option value="33" data-species="gato">Banho e Tosa Meia Estação — Gato</option>
+                  <option value="7" data-species="ambos" data-taxi="true">Táxi Pet</option>
                 </select>
               </div>
               <div class="form-field">
@@ -985,7 +1051,7 @@
     <span>WhatsApp</span>
   </a>
 
-  <script src="js/pow.js?v=20261229-1"></script>
-  <script src="js/main.js?v=20261229-1"></script>
+  <script src="js/pow.js?v=20261230-1"></script>
+  <script src="js/main.js?v=20261230-1"></script>
 </body>
 </html>
