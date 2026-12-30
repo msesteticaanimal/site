@@ -67,11 +67,41 @@ const DEFAULT_TAXI_TIERS = [
 const DEFAULT_PRICE_NOTE =
   'Valor de ida e volta por faixa de distância. Acima de 15 km, a equipe consultará o valor.';
 
+const CSP_REPORT_ONLY = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
+  "connect-src 'self' https://challenges.cloudflare.com",
+  "frame-src https://challenges.cloudflare.com",
+  "form-action 'self' https://wa.me",
+  'upgrade-insecure-requests',
+].join('; ');
+
 const BASE_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'DENY',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+  'Content-Security-Policy-Report-Only': CSP_REPORT_ONLY,
 };
+
+async function withSecurityHeaders(response) {
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(BASE_HEADERS)) {
+    headers.set(name, value);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 
 class HttpError extends Error {
   constructor(status, message, code = '') {
@@ -3489,7 +3519,10 @@ async function handleApi(request, env, url) {
     if (method === 'OPTIONS') {
       return new Response(null, {
         status: 204,
-        headers: { Allow: 'GET, POST, PUT, PATCH, DELETE, OPTIONS' },
+        headers: {
+          Allow: 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+          ...BASE_HEADERS,
+        },
       });
     }
 
@@ -3583,9 +3616,10 @@ export default {
     }
 
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const response = await env.ASSETS.fetch(request);
+      return withSecurityHeaders(response);
     }
 
-    return new Response('Not found', { status: 404 });
+    return withSecurityHeaders(new Response('Not found', { status: 404 }));
   },
 };

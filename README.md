@@ -30,6 +30,16 @@ e aplique com `npx wrangler d1 execute msestetica-db --local --command "<sql>"`.
 
 Antes de publicar, rode `npm run check` e `npm test`.
 
+## Segurança
+
+- Todas as respostas do Worker (API e assets) enviam `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`,
+  `Permissions-Policy`, `Strict-Transport-Security: max-age=31536000; includeSubDomains` e
+  `Content-Security-Policy-Report-Only` (CSP em modo relatório, permitindo Turnstile e estilos
+  inline enquanto a política é validada para depois ser aplicada em modo bloqueante).
+- Arquivos internos (`src`, `migrations`, `tests`, `.env`, `.git`, etc.) são excluídos dos
+  assets públicos via `.assetsignore`.
+
 ## Produção
 
 - O deploy é disparado automaticamente pelo push na branch `main` (Cloudflare Workers Builds).

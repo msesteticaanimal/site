@@ -157,6 +157,43 @@ before(async () => {
 
 after(() => platform.dispose());
 
+test('API e assets enviam cabeçalhos de segurança, CSP Report-Only e HSTS', async () => {
+  const api = await worker.fetch(new Request(`${ORIGIN}/api/services`), { DB: db });
+  assert.equal(api.status, 200);
+  assert.equal(api.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(api.headers.get('x-frame-options'), 'DENY');
+  assert.equal(api.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.equal(api.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.match(api.headers.get('permissions-policy') || '', /camera=\(\)/);
+  assert.match(api.headers.get('content-security-policy-report-only') || '', /default-src 'self'/);
+  assert.equal(api.headers.get('content-security-policy'), null);
+
+  const asset = await worker.fetch(new Request(`${ORIGIN}/`), {
+    DB: db,
+    ASSETS: {
+      fetch: async () =>
+        new Response('<!doctype html><html><body>ok</body></html>', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=0, must-revalidate',
+          },
+        }),
+    },
+  });
+  assert.equal(asset.status, 200);
+  assert.equal(asset.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(asset.headers.get('cache-control'), 'public, max-age=0, must-revalidate');
+  assert.equal(asset.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(asset.headers.get('x-frame-options'), 'DENY');
+  assert.equal(asset.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.match(asset.headers.get('content-security-policy-report-only') || '', /frame-ancestors 'none'/);
+  assert.match(asset.headers.get('content-security-policy-report-only') || '', /https:\/\/challenges\.cloudflare\.com/);
+
+  const options = await call('OPTIONS', '/api/services');
+  assert.equal(options.status, 204);
+});
+
 test('prova de trabalho em SHA-256 confere com node:crypto e resolve desafios', async () => {
   for (const text of ['', 'abc', 'ação com acento', 'a'.repeat(200)]) {
     assert.equal(pow.sha256Hex(text), sha256(text));
