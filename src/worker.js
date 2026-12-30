@@ -3420,6 +3420,7 @@ async function handleAdminFinance(request, env, url) {
     bookingsCount: rows.results.length,
     revenueCents: 0,
     payoutsCents: 0,
+    storeCents: 0,
     byRole: { banhista: 0, tosador: 0, motorista: 0 },
   };
   const collaborators = new Map();
@@ -3427,6 +3428,7 @@ async function handleAdminFinance(request, env, url) {
   const bookings = (await rowsToBookings(env, rows.results)).map((booking) => {
     const priceCents = booking.priceCents ?? booking.estimatedPriceCents ?? 0;
     const payouts = new Map();
+    let bookingPayoutsCents = 0;
     for (const { role, collaborators: responsible } of booking.assignments) {
       for (const { id, name, active, amountCents } of responsible) {
         if (!collaborators.has(id)) {
@@ -3449,9 +3451,12 @@ async function handleAdminFinance(request, env, url) {
         summary.byRole[role] += amountCents;
         totals.byRole[role] += amountCents;
         totals.payoutsCents += amountCents;
+        bookingPayoutsCents += amountCents;
       }
     }
+    const storeCents = Math.max(0, priceCents - bookingPayoutsCents);
     totals.revenueCents += priceCents;
+    totals.storeCents += storeCents;
     return {
       id: booking.id,
       completedAt: booking.completedAt,
@@ -3459,6 +3464,8 @@ async function handleAdminFinance(request, env, url) {
       petName: booking.petName,
       serviceName: booking.serviceName,
       priceCents,
+      payoutsCents: bookingPayoutsCents,
+      storeCents,
       payouts: [...payouts.values()],
     };
   });

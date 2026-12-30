@@ -521,8 +521,11 @@ test('financeiro consolida por pessoa e conta cada atendimento uma vez', async (
     bookingsCount: 2,
     revenueCents: 20000,
     payoutsCents: 9500,
+    storeCents: 10500,
     byRole: { banhista: 3500, tosador: 6000, motorista: 0 },
   });
+  assert.equal(report.bookings[0].storeCents, 5000);
+  assert.equal(report.bookings[1].storeCents, 5500);
   assert.deepEqual(
     report.collaborators.map(({ name, bookingsCount, totalCents }) => [name, bookingsCount, totalCents]),
     [

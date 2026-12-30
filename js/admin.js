@@ -2179,11 +2179,15 @@ function renderFinance() {
   }
 
   const cards = makeEl('div', 'finance-cards');
+  const totalStoreCents =
+    totals.storeCents !== undefined
+      ? totals.storeCents
+      : Math.max(0, totals.revenueCents - totals.payoutsCents);
   [
     ['Atendimentos concluídos', String(totals.bookingsCount)],
     ['Receita', formatBRL(totals.revenueCents)],
-    ['Repasses', formatBRL(totals.payoutsCents)],
-    ['Fica para a loja', formatBRL(totals.revenueCents - totals.payoutsCents)],
+    ['Repasses aos colaboradores', formatBRL(totals.payoutsCents)],
+    ['Repasse para a loja', formatBRL(totalStoreCents)],
   ].forEach(([label, value]) => {
     const card = makeEl('div', 'finance-card');
     card.appendChild(makeEl('span', '', label));
@@ -2226,17 +2230,37 @@ function renderFinance() {
         { label: 'Serviço' },
         { label: 'Repasses' },
         { label: 'Valor final', number: true },
+        { label: 'Repasse para a loja', number: true },
       ],
-      bookings.map((booking) => [
-        formatDateTime(booking.completedAt),
-        `#${booking.id} — ${booking.petName} (${booking.tutorName})`,
-        booking.serviceName,
-        booking.payouts
-          .map(({ name, amountCents }) => `${name}: ${formatBRL(amountCents)}`)
-          .join(' • ') || 'Sem responsável',
-        formatBRL(booking.priceCents),
-      ]),
-      ['Total', '', '', formatBRL(totals.payoutsCents), formatBRL(totals.revenueCents)]
+      bookings.map((booking) => {
+        const bookingPayouts = Array.isArray(booking.payouts) ? booking.payouts : [];
+        const storeCents =
+          booking.storeCents !== undefined
+            ? booking.storeCents
+            : Math.max(
+                0,
+                (Number(booking.priceCents) || 0) -
+                  bookingPayouts.reduce((sum, item) => sum + (Number(item.amountCents) || 0), 0)
+              );
+        return [
+          formatDateTime(booking.completedAt),
+          `#${booking.id} — ${booking.petName} (${booking.tutorName})`,
+          booking.serviceName,
+          bookingPayouts
+            .map(({ name, amountCents }) => `${name}: ${formatBRL(amountCents)}`)
+            .join(' • ') || 'Sem responsável',
+          formatBRL(booking.priceCents),
+          formatBRL(storeCents),
+        ];
+      }),
+      [
+        'Total',
+        '',
+        '',
+        formatBRL(totals.payoutsCents),
+        formatBRL(totals.revenueCents),
+        formatBRL(totalStoreCents),
+      ]
     )
   );
 }

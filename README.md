@@ -58,7 +58,9 @@ Antes de publicar, rode `npm run check` e `npm test`.
 - Para concluir uma solicitação é preciso informar o valor final e ao menos um responsável por
   função. Ao concluir, as funções e os valores de repasse ficam registrados e mudanças
   posteriores não alteram o atendimento.
-- O financeiro soma os atendimentos concluídos pela data da conclusão, no horário de Brasília.
+- O financeiro soma os atendimentos concluídos pela data da conclusão, no horário de Brasília, e
+  exibe receita, repasses aos colaboradores e o **repasse para a loja** (receita menos repasses),
+  tanto nos totais do período quanto por atendimento.
 
 ## Agenda online
 
