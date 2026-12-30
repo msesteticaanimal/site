@@ -1103,6 +1103,17 @@ body {
   white-space: nowrap;
 }
 
+.admin-privacy-link {
+  margin: 16px 0 0;
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+.admin-privacy-link a {
+  color: var(--color-gold-champagne);
+  text-decoration: underline;
+}
+
 /* Modais */
 .admin-modal-backdrop {
   position: fixed;

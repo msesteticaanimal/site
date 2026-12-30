@@ -5,7 +5,7 @@ Cloudflare D1 (`msestetica-db`).
 
 ## Estrutura
 
-- `index.html`, `css/`, `js/main.js`, `img/`: site público.
+- `index.html`, `privacidade.html`, `css/`, `js/main.js`, `img/`: site público e Política de Privacidade (LGPD).
 - `agenda.html`, `css/agenda.css`, `js/agenda.js`: agenda online pública em `/agenda`.
 - `js/pow.js`: prova de trabalho (SHA-256) usada como proteção anti-bot nos formulários.
 - `admin.html`, `css/admin.css`, `js/admin.js`: painel administrativo em `/admin`.
@@ -61,6 +61,15 @@ Antes de publicar, rode `npm run check` e `npm test`.
 - O financeiro soma os atendimentos concluídos pela data da conclusão, no horário de Brasília, e
   exibe receita, repasses aos colaboradores e o **repasse para a loja** (receita menos repasses),
   tanto nos totais do período quanto por atendimento.
+
+## Política de Privacidade (LGPD)
+
+- A página pública `/privacidade.html` descreve o tratamento de dados pessoais do site e da
+  agenda (tutores, pets, agendamentos, Táxi Pet, WhatsApp, segurança e cookies).
+- A página está vinculada no rodapé do site e da agenda, no aviso dos formulários de agendamento
+  e na tela de login do painel administrativo.
+- Os campos pendentes de confirmação da empresa estão destacados na própria página: CNPJ,
+  e-mail do encarregado/canal de privacidade e prazo específico de retenção.
 
 ## Agenda online
 
