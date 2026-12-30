@@ -85,6 +85,22 @@ Antes de publicar, rode `npm run check` e `npm test`.
   consulta por telefone, desafio e criação). O formulário antigo em `/api/bookings` continua
   funcionando, também protegido por desafio.
 
+### Confirmação da solicitação e envio ao motorista
+
+- Status da solicitação: `novo` → `aguardando_confirmacao` → `confirmado` → `em_andamento` →
+  `concluido` (ou `cancelado` em qualquer etapa).
+- Após verificar os dados de uma solicitação `novo`, o administrador coloca o status em
+  **Aguardando confirmação do cliente**. Nesse status, o card exibe o botão **Enviar WhatsApp
+  para o cliente** com mensagem pronta contendo pet, serviços, data/horário, endereço do Táxi
+  Pet (quando houver) e pedido de confirmação.
+- Depois que o cliente confirmar, o administrador altera o status para **Confirmado pelo
+  cliente**. Se houver Táxi Pet, o card exibe o botão **Enviar dados ao motorista pelo
+  WhatsApp** para cada motorista responsável com telefone cadastrado na aba Equipe. A mensagem
+  contém endereço, tipo de animal, descrição dos serviços e valor total a ser cobrado por todo
+  o serviço (é necessário ter o valor final e o motorista definidos em “Definir responsáveis e
+  valor”).
+- Solicitações em `aguardando_confirmacao` e `confirmado` continuam ocupando a vaga na agenda.
+
 ### Proteção anti-bot
 
 - Honeypot invisível (`website`), origem same-origin e prova de trabalho (PoW) SHA-256 de uso

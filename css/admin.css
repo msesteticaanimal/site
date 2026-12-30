@@ -596,6 +596,56 @@ body {
   color: #DDC9F3;
 }
 
+.admin-badge-waiting {
+  background-color: rgba(214, 152, 52, 0.18);
+  border-color: #9A6B22;
+  color: #F2D29A;
+}
+
+.admin-badge-confirmed {
+  background-color: rgba(46, 125, 91, 0.2);
+  border-color: #2E7D5B;
+  color: #9EE0BC;
+}
+
+/* Envios por WhatsApp na solicitação */
+.booking-messaging {
+  display: grid;
+  gap: 10px;
+}
+
+.booking-whatsapp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(46, 125, 91, 0.45);
+  border-radius: var(--radius-sm);
+  background-color: rgba(46, 125, 91, 0.1);
+  font-size: 0.82rem;
+}
+
+.booking-whatsapp strong {
+  color: #B7E8CD;
+}
+
+.booking-whatsapp .admin-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.btn-admin-whatsapp {
+  background-color: #1F8A5B;
+  border-color: #25A16A;
+  color: #FFFFFF;
+}
+
+.btn-admin-whatsapp:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
 /* Faixas do Táxi Pet */
 .taxi-tiers {
   display: grid;
@@ -754,7 +804,8 @@ body {
 
 .booking-status-row select {
   width: auto;
-  min-width: 160px;
+  min-width: 220px;
+  max-width: 100%;
   padding: 7px 10px;
   font-size: 0.82rem;
 }

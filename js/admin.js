@@ -28,6 +28,8 @@ const WEEKDAY_DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 const BOOKING_STATUS_LABELS = {
   novo: 'Novo',
+  aguardando_confirmacao: 'Aguardando confirmação do cliente',
+  confirmado: 'Confirmado pelo cliente',
   em_andamento: 'Em andamento',
   concluido: 'Concluído',
   cancelado: 'Cancelado',
@@ -77,6 +79,129 @@ function makeEl(tag, className, text) {
   if (className) element.className = className;
   if (text !== undefined) element.textContent = text;
   return element;
+}
+
+function normalizeWhatsAppNumber(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (digits.length === 12 || digits.length === 13) {
+    return digits.startsWith('55') ? digits : '';
+  }
+  if (digits.length === 10 || digits.length === 11) return `55${digits}`;
+  return '';
+}
+
+function whatsAppUrl(number, message) {
+  const digits = normalizeWhatsAppNumber(number);
+  if (!digits) return '';
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message || '')}`;
+}
+
+function bookingHasTaxi(booking) {
+  return Boolean(
+    (booking.pricing && booking.pricing.hasTaxi) ||
+      booking.quote ||
+      booking.address ||
+      (Array.isArray(booking.services) && booking.services.some((service) => service.isTaxi))
+  );
+}
+
+function createBookingMessaging(booking) {
+  const blocks = [];
+
+  if (booking.status === 'aguardando_confirmacao') {
+    const box = makeEl('div', 'booking-whatsapp');
+    box.appendChild(makeEl('strong', '', 'Confirmação do cliente pelo WhatsApp'));
+    const number = booking.phoneNormalized || normalizeWhatsAppNumber(booking.phone);
+    if (booking.clientConfirmationMessage && number) {
+      const link = makeEl(
+        'a',
+        'btn-admin btn-admin-whatsapp btn-admin-sm',
+        'Enviar WhatsApp para o cliente'
+      );
+      link.href = whatsAppUrl(number, booking.clientConfirmationMessage);
+      link.target = '_blank';
+      link.rel = 'noopener';
+      box.appendChild(link);
+      box.appendChild(
+        makeEl(
+          'p',
+          'admin-hint',
+          'Mensagem pronta com pet, serviços, data/horário e pedido de confirmação do serviço.'
+        )
+      );
+    } else {
+      box.appendChild(
+        makeEl('p', 'admin-hint', 'Cliente sem telefone cadastrado para enviar a confirmação.')
+      );
+    }
+    blocks.push(box);
+  }
+
+  if (bookingHasTaxi(booking) && ['confirmado', 'em_andamento'].includes(booking.status)) {
+    const box = makeEl('div', 'booking-whatsapp');
+    box.appendChild(makeEl('strong', '', 'Enviar serviço ao motorista do Táxi Pet'));
+    const driverAssignment = (booking.assignments || []).find(({ role }) => role === 'motorista');
+    const drivers = driverAssignment ? driverAssignment.collaborators : [];
+    let sentLink = false;
+
+    if (!drivers.length) {
+      box.appendChild(
+        makeEl(
+          'p',
+          'admin-hint',
+          'Defina o motorista responsável em “Definir responsáveis e valor” para liberar o envio.'
+        )
+      );
+    } else if (booking.priceCents === null || booking.priceCents === undefined) {
+      box.appendChild(
+        makeEl(
+          'p',
+          'admin-hint',
+          'Defina o valor final em “Definir responsáveis e valor” para enviar o valor total ao motorista.'
+        )
+      );
+    } else {
+      drivers.forEach((driver) => {
+        const number = driver.phoneNormalized || normalizeWhatsAppNumber(driver.phone);
+        if (!number) {
+          box.appendChild(
+            makeEl(
+              'p',
+              'admin-hint',
+              `Motorista ${driver.name} sem telefone cadastrado na aba Equipe.`
+            )
+          );
+          return;
+        }
+        if (!booking.driverDispatchMessage) return;
+        const link = makeEl(
+          'a',
+          'btn-admin btn-admin-whatsapp btn-admin-sm',
+          drivers.length === 1 ? 'Enviar dados ao motorista pelo WhatsApp' : `Enviar ao motorista ${driver.name}`
+        );
+        link.href = whatsAppUrl(number, booking.driverDispatchMessage);
+        link.target = '_blank';
+        link.rel = 'noopener';
+        box.appendChild(link);
+        sentLink = true;
+      });
+      if (sentLink) {
+        box.appendChild(
+          makeEl(
+            'p',
+            'admin-hint',
+            'A mensagem inclui endereço, tipo de animal, descrição dos serviços e valor total a ser cobrado.'
+          )
+        );
+      }
+    }
+    blocks.push(box);
+  }
+
+  if (!blocks.length) return null;
+  const container = makeEl('div', 'booking-messaging');
+  blocks.forEach((block) => container.appendChild(block));
+  return container;
 }
 
 function showAlert(element, message, type = 'error') {
@@ -1366,12 +1491,18 @@ function createBookingItem(booking) {
   const head = makeEl('div', 'admin-item-head');
   const title = makeEl('div', 'admin-item-title');
   title.appendChild(makeEl('h3', '', `Solicitação #${booking.id}`));
+  const statusBadgeClass =
+    booking.status === 'cancelado'
+      ? 'admin-badge-inactive'
+      : booking.status === 'aguardando_confirmacao'
+      ? 'admin-badge-waiting'
+      : booking.status === 'confirmado'
+      ? 'admin-badge-confirmed'
+      : 'admin-badge-featured';
   title.appendChild(
     makeEl(
       'span',
-      `admin-badge ${
-        booking.status === 'cancelado' ? 'admin-badge-inactive' : 'admin-badge-featured'
-      }`,
+      `admin-badge ${statusBadgeClass}`,
       BOOKING_STATUS_LABELS[booking.status] || booking.status
     )
   );
@@ -1538,7 +1669,13 @@ function createBookingItem(booking) {
         method: 'PATCH',
         body: { status: newStatus },
       });
-      showToast('Status da solicitação atualizado.');
+      let toastMessage = 'Status da solicitação atualizado.';
+      if (newStatus === 'aguardando_confirmacao') {
+        toastMessage = 'Status atualizado. Envie a confirmação ao cliente pelo WhatsApp.';
+      } else if (newStatus === 'confirmado' && bookingHasTaxi(data.booking)) {
+        toastMessage = 'Cliente confirmado. Envie os dados do Táxi Pet ao motorista pelo WhatsApp.';
+      }
+      showToast(toastMessage);
       updateBooking(data.booking);
     } catch (error) {
       statusSelect.value = previousStatus;
@@ -1560,6 +1697,8 @@ function createBookingItem(booking) {
     statusRow.appendChild(assignButton);
   }
   main.appendChild(statusRow);
+  const messaging = createBookingMessaging(booking);
+  if (messaging) main.appendChild(messaging);
 
   item.appendChild(main);
   return item;

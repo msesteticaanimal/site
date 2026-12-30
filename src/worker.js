@@ -11,7 +11,14 @@ const MAX_LOGIN_ATTEMPTS = 5;
 const PBKDF2_ITERATIONS = 100000;
 
 const ALLOWED_CATEGORIES = ['banho', 'tosa', 'higiene', 'taxi'];
-const BOOKING_STATUSES = ['novo', 'em_andamento', 'concluido', 'cancelado'];
+const BOOKING_STATUSES = [
+  'novo',
+  'aguardando_confirmacao',
+  'confirmado',
+  'em_andamento',
+  'concluido',
+  'cancelado',
+];
 
 const ROLES = ['banhista', 'tosador', 'motorista'];
 const ROLE_LABELS = { banhista: 'Banhista', tosador: 'Tosador', motorista: 'Motorista' };
@@ -29,7 +36,13 @@ const WEEKDAY_NAMES = [
   'Sexta-feira',
   'Sábado',
 ];
-const AGENDA_OCCUPYING_STATUSES = ['novo', 'em_andamento', 'concluido'];
+const AGENDA_OCCUPYING_STATUSES = [
+  'novo',
+  'aguardando_confirmacao',
+  'confirmado',
+  'em_andamento',
+  'concluido',
+];
 const AGENDA_DEFAULTS = {
   slotMinutes: 60,
   minLeadMinutes: 60,
@@ -692,7 +705,7 @@ async function loadAgendaDayContext(env, fromDate, toDate) {
       `SELECT booking_date, booking_time, COUNT(*) AS occupied
          FROM bookings
         WHERE booking_date >= ? AND booking_date <= ?
-          AND status IN ('novo', 'em_andamento', 'concluido')
+          AND status IN ('novo', 'aguardando_confirmacao', 'confirmado', 'em_andamento', 'concluido')
         GROUP BY booking_date, booking_time`
     )
       .bind(fromDate, toDate)
@@ -1921,6 +1934,94 @@ function buildBookingWhatsAppMessage(booking) {
   return lines.join('\n');
 }
 
+function bookingPetSummary(booking) {
+  const species = SPECIES_LABELS[booking.petSpecies || booking.species] || '';
+  const size = SIZE_LABELS[booking.petSize || booking.size] || '';
+  const parts = [];
+  if (booking.petType) {
+    parts.push(booking.petType);
+  } else if (species || size) {
+    parts.push([species, size ? `Porte ${size}` : ''].filter(Boolean).join(' — '));
+  }
+  if (booking.petBreed) parts.push(`Raça ${booking.petBreed}`);
+  return parts.filter(Boolean).join(' • ');
+}
+
+function bookingServiceNames(booking) {
+  const services = Array.isArray(booking.services) ? booking.services : [];
+  const names = services.map((service) => service.name).filter(Boolean);
+  if (names.length) return names.join(' + ');
+  return booking.serviceName || '';
+}
+
+function bookingServiceDescriptions(booking) {
+  const services = Array.isArray(booking.services) ? booking.services : [];
+  return services
+    .map((service) => {
+      const name = String(service.name || '').trim();
+      const description = String(service.description || '').trim();
+      if (name && description) return `${name}: ${description}`;
+      return name || description;
+    })
+    .filter(Boolean)
+    .join(' | ');
+}
+
+function buildClientConfirmationWhatsAppMessage(booking) {
+  const lines = [
+    `Olá, ${booking.tutorName}! Aqui é da MS Estética Animal.`,
+    `Gostaríamos de confirmar a sua solicitação #${booking.id}:`,
+  ];
+  const pet = bookingPetSummary(booking);
+  lines.push(`• Pet: ${booking.petName}${pet ? ` (${pet})` : ''}`);
+  const services = bookingServiceNames(booking);
+  if (services) lines.push(`• Serviço(s): ${services}`);
+  if (booking.bookingDate && booking.bookingTime) {
+    lines.push(`• Data/horário: ${formatDateBR(booking.bookingDate)} às ${booking.bookingTime}`);
+  } else if (booking.preferredPeriod) {
+    lines.push(`• Dia/Turno preferido: ${booking.preferredPeriod}`);
+  }
+  const address = (booking.quote && booking.quote.resolvedAddress) || booking.address;
+  if (address) lines.push(`• Endereço do Táxi Pet: ${address}`);
+  if (booking.priceCents !== null && booking.priceCents !== undefined) {
+    lines.push(`• Valor total: ${formatBRL(booking.priceCents)}`);
+  }
+  if (booking.notes) lines.push(`• Observações: ${booking.notes}`);
+  lines.push('', 'Por favor, confirme o serviço respondendo esta mensagem.');
+  return lines.join('\n');
+}
+
+function buildDriverDispatchWhatsAppMessage(booking) {
+  const address = (booking.quote && booking.quote.resolvedAddress) || booking.address || '—';
+  const lines = [
+    'Olá! Novo serviço de Táxi Pet na MS Estética Animal.',
+    `• Solicitação nº ${booking.id}`,
+    `• Endereço: ${address}`,
+    `• Tipo de animal: ${bookingPetSummary(booking) || '—'}`,
+    `• Pet: ${booking.petName || '—'}`,
+  ];
+  if (booking.bookingDate && booking.bookingTime) {
+    lines.push(`• Data/horário: ${formatDateBR(booking.bookingDate)} às ${booking.bookingTime}`);
+  }
+  const services = bookingServiceNames(booking);
+  if (services) lines.push(`• Serviço(s): ${services}`);
+  const descriptions = bookingServiceDescriptions(booking);
+  if (descriptions) {
+    lines.push('• Descrição dos serviços:');
+    for (const description of descriptions.split(' | ')) {
+      lines.push(`  - ${description}`);
+    }
+  }
+  if (booking.notes) lines.push(`• Observações: ${booking.notes}`);
+  const total =
+    booking.priceCents !== null && booking.priceCents !== undefined
+      ? formatBRL(booking.priceCents)
+      : 'A definir';
+  lines.push(`• Valor total a ser cobrado por todo o serviço: ${total}`);
+  lines.push('', 'Por favor, confirme o recebimento deste serviço.');
+  return lines.join('\n');
+}
+
 async function validateAntiBotSubmission(request, env, body) {
   if (typeof body.website === 'string' && body.website.trim()) {
     throw new HttpError(
@@ -2042,7 +2143,7 @@ async function handleCreateAgendaBooking(request, env, url) {
      SELECT ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, 'novo', ?, ?, ?, ?, ?, ?, ?, ?, 'agenda'
       WHERE (SELECT COUNT(*) FROM bookings
               WHERE booking_date = ? AND booking_time = ?
-                AND status IN ('novo', 'em_andamento', 'concluido')) < ?`
+                AND status IN ('novo', 'aguardando_confirmacao', 'confirmado', 'em_andamento', 'concluido')) < ?`
   )
     .bind(
       tutorName,
@@ -2945,7 +3046,7 @@ async function rowsToBookings(env, rows) {
       'SELECT * FROM booking_roles WHERE booking_id IN (SELECT value FROM json_each(?))'
     ).bind(ids),
     env.DB.prepare(
-      `SELECT bc.booking_id, bc.role, bc.amount_cents, c.id, c.name, c.active
+      `SELECT bc.booking_id, bc.role, bc.amount_cents, c.id, c.name, c.active, c.phone
          FROM booking_collaborators bc
          JOIN collaborators c ON c.id = bc.collaborator_id
         WHERE bc.booking_id IN (SELECT value FROM json_each(?))
@@ -2954,7 +3055,8 @@ async function rowsToBookings(env, rows) {
     env.DB.prepare('SELECT * FROM service_roles'),
     env.DB.prepare(
       `SELECT bs.booking_id, bs.service_id, bs.service_name, bs.category_label,
-              bs.price_label, bs.position, s.is_taxi AS is_taxi
+              bs.price_label, bs.position, s.is_taxi AS is_taxi,
+              s.description AS service_description
          FROM booking_services bs
          LEFT JOIN services s ON s.id = bs.service_id
         WHERE bs.booking_id IN (SELECT value FROM json_each(?))
@@ -2971,6 +3073,7 @@ async function rowsToBookings(env, rows) {
       id: item.service_id,
       name: item.service_name,
       categoryLabel: item.category_label || '',
+      description: item.service_description || '',
       priceLabel: item.price_label || '',
       isTaxi: Boolean(item.is_taxi) || isTaxiService({
         name: item.service_name,
@@ -2986,13 +3089,18 @@ async function rowsToBookings(env, rows) {
       recordedRules: rowsToRules(recordedByBooking.get(row.id)),
       currentRules: mergeCurrentRulesForServices(currentByService, serviceIds),
       services: bookingServices,
-      collaborators: (collaboratorsByBooking.get(row.id) || []).map((item) => ({
-        id: item.id,
-        name: item.name,
-        active: Boolean(item.active),
-        role: item.role,
-        amountCents: item.amount_cents,
-      })),
+      collaborators: (collaboratorsByBooking.get(row.id) || []).map((item) => {
+        const phone = normalizeBrazilPhone(item.phone);
+        return {
+          id: item.id,
+          name: item.name,
+          active: Boolean(item.active),
+          phone: item.phone || '',
+          phoneNormalized: phone ? phone.normalized : '',
+          role: item.role,
+          amountCents: item.amount_cents,
+        };
+      }),
     });
   });
 }
@@ -3078,16 +3186,20 @@ function rowToBooking(
     }
     return {
       ...rule,
-      collaborators: saved.map(({ id, name, active, amountCents }) => ({
-        id,
-        name,
-        active,
-        amountCents,
-      })),
+      collaborators: saved.map(
+        ({ id, name, active, phone, phoneNormalized, amountCents }) => ({
+          id,
+          name,
+          active,
+          phone: phone || '',
+          phoneNormalized: phoneNormalized || '',
+          amountCents,
+        })
+      ),
     };
   });
 
-  return {
+  const booking = {
     id: row.id,
     tutorName: row.tutor_name,
     phone: row.phone || '',
@@ -3121,6 +3233,9 @@ function rowToBooking(
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+  booking.clientConfirmationMessage = buildClientConfirmationWhatsAppMessage(booking);
+  booking.driverDispatchMessage = pricing.hasTaxi ? buildDriverDispatchWhatsAppMessage(booking) : '';
+  return booking;
 }
 
 function assignmentStatements(env, bookingId, assignments) {

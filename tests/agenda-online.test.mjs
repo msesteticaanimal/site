@@ -499,7 +499,7 @@ test('agenda com serviços e Táxi Pet soma o catálogo e repassa o táxi ao mot
     await ok(
       'POST',
       '/api/admin/collaborators',
-      { name: 'Caio Motorista', roles: ['motorista'] },
+      { name: 'Caio Motorista', roles: ['motorista'], phone: '(51) 98888-7777' },
       { authenticated: true }
     )
   ).collaborator;
@@ -543,6 +543,43 @@ test('agenda com serviços e Táxi Pet soma o catálogo e repassa o táxi ao mot
     ]
   );
   assert.equal(saved.booking.rules.find(({ role }) => role === 'motorista').commissionValue, 100);
+
+  const awaiting = await ok(
+    'PATCH',
+    `/api/admin/bookings/${booking.id}`,
+    { status: 'aguardando_confirmacao' },
+    { authenticated: true }
+  );
+  assert.equal(awaiting.booking.status, 'aguardando_confirmacao');
+  assert.equal(awaiting.booking.phoneNormalized, '5551932220001');
+  assert.match(awaiting.booking.clientConfirmationMessage, /Táxi Combo/);
+  assert.match(awaiting.booking.clientConfirmationMessage, /Nino/);
+  assert.match(awaiting.booking.clientConfirmationMessage, /Banho — Pequeno/);
+  assert.match(awaiting.booking.clientConfirmationMessage, /Táxi Pet/);
+  assert.match(awaiting.booking.clientConfirmationMessage, /Rua Integração/);
+  assert.match(awaiting.booking.clientConfirmationMessage, /confirme o serviço/i);
+  assert.match(awaiting.booking.clientConfirmationMessage, /69,90/);
+
+  const occupied = await ok('GET', `/api/agenda/availability?date=${date}`);
+  assert.equal(occupied.slots.find((slot) => slot.time === '11:00').remaining, 1);
+
+  const confirmed = await ok(
+    'PATCH',
+    `/api/admin/bookings/${booking.id}`,
+    { status: 'confirmado' },
+    { authenticated: true }
+  );
+  assert.equal(confirmed.booking.status, 'confirmado');
+  assert.match(confirmed.booking.driverDispatchMessage, /Rua Integração/);
+  assert.match(confirmed.booking.driverDispatchMessage, /Tipo de animal: Cão — Médio/);
+  assert.match(confirmed.booking.driverDispatchMessage, /Banho — Pequeno \(pelo curto\/ralo\)/);
+  assert.match(confirmed.booking.driverDispatchMessage, /Inclui banho, limpeza dos ouvidos/);
+  assert.match(confirmed.booking.driverDispatchMessage, /Valor total a ser cobrado por todo o serviço/);
+  assert.match(confirmed.booking.driverDispatchMessage, /69,90/);
+  const driver = confirmed.booking.assignments
+    .find(({ role }) => role === 'motorista')
+    .collaborators[0];
+  assert.equal(driver.phoneNormalized, '5551988887777');
 });
 
 test('Táxi Pet acima de 15 km fica a consultar e permite valor manual com repasse do táxi', async () => {

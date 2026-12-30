@@ -584,6 +584,26 @@ test('relatório funciona com mais de 100 atendimentos', async () => {
   assert.equal((await ok('GET', '/api/admin/bookings')).bookings.length, 100);
 });
 
+test('solicitação aguardando confirmação gera mensagem ao cliente e não envia ao motorista sem táxi', async () => {
+  const bruna = await createCollaborator('Bruna Mensagem', ['banhista']);
+  const service = await createService('Mensagem', ['banhista'], 'R$ 80,00');
+  const booking = await createBooking(service);
+  await assign(booking, 8000, { banhista: [bruna.id] }, { banhista: 3000 });
+
+  const awaiting = await setStatus(booking, 'aguardando_confirmacao');
+  assert.ok(awaiting.ok, awaiting.error);
+  assert.equal(awaiting.booking.status, 'aguardando_confirmacao');
+  assert.match(awaiting.booking.clientConfirmationMessage, /Mensagem/);
+  assert.match(awaiting.booking.clientConfirmationMessage, /confirme o serviço/i);
+  assert.match(awaiting.booking.clientConfirmationMessage, /80,00/);
+  assert.equal(awaiting.booking.driverDispatchMessage, '');
+
+  const confirmed = await setStatus(booking, 'confirmado');
+  assert.ok(confirmed.ok, confirmed.error);
+  assert.equal(confirmed.booking.status, 'confirmado');
+  assert.equal(confirmed.booking.driverDispatchMessage, '');
+});
+
 test('Táxi Pet paga 100% do valor estimado pela rota ao motorista', async () => {
   const address = 'Rua Teste, 100, Alvorada/RS';
   await db.batch([
