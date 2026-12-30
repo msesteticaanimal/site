@@ -2,3 +2,7 @@
 node_modules/
 .dev.vars
 .env
+.env.*
+.git-credentials
+*.pem
+*.key

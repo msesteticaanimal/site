@@ -1,10 +1,14 @@
 # Arquivos internos que não devem ser servidos como assets públicos
 .git
 .gitignore
+.git-credentials
 .assetsignore
 .wrangler
 .dev.vars
 .env
+.env.*
+*.pem
+*.key
 node_modules
 src
 migrations

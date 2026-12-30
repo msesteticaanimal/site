@@ -138,8 +138,8 @@ function json(data, status = 200, headers = {}) {
   });
 }
 
-function errorJson(message, status = 400, code = '') {
-  return json({ ok: false, error: message, ...(code ? { code } : {}) }, status);
+function errorJson(message, status = 400, code = '', headers = {}) {
+  return json({ ok: false, error: message, ...(code ? { code } : {}) }, status, headers);
 }
 
 /* --------------------------------------------------------------------------
@@ -2027,7 +2027,14 @@ async function computeTaxiQuote(env, address) {
    Handlers públicos
    -------------------------------------------------------------------------- */
 
-async function handlePublicServices(env, url) {
+async function handlePublicServices(request, env, url) {
+  await enforceRateLimit(
+    env,
+    `public:services:${clientIp(request)}`,
+    120,
+    OTP_RATE_LIMIT_WINDOW_MS,
+    'Muitas consultas ao catálogo. Aguarde alguns minutos e tente novamente.'
+  );
   const rows = await env.DB.prepare(
     'SELECT * FROM services WHERE active = 1 ORDER BY sort_order ASC, id ASC'
   ).all();
@@ -2058,7 +2065,14 @@ async function handleTaxiQuote(request, env) {
   return json({ ok: true, quote });
 }
 
-async function handleAgendaConfig(env) {
+async function handleAgendaConfig(request, env) {
+  await enforceRateLimit(
+    env,
+    `agenda:read:config:${clientIp(request)}`,
+    60,
+    OTP_RATE_LIMIT_WINDOW_MS,
+    'Muitas consultas à agenda. Aguarde alguns minutos e tente novamente.'
+  );
   const [settings, hours] = await Promise.all([
     getAgendaGeneralSettings(env),
     getScheduleHours(env),
@@ -2083,7 +2097,14 @@ async function handleAgendaConfig(env) {
   });
 }
 
-async function handleAgendaDays(env, url) {
+async function handleAgendaDays(request, env, url) {
+  await enforceRateLimit(
+    env,
+    `agenda:read:days:${clientIp(request)}`,
+    120,
+    OTP_RATE_LIMIT_WINDOW_MS,
+    'Muitas consultas de datas. Aguarde alguns minutos e tente novamente.'
+  );
   const today = localDateText();
   const settings = await getAgendaGeneralSettings(env);
   const fromParam = url.searchParams.get('from') || today;
@@ -2120,7 +2141,14 @@ async function handleAgendaDays(env, url) {
   return json({ ok: true, today, from, to, days });
 }
 
-async function handleAgendaAvailability(env, url) {
+async function handleAgendaAvailability(request, env, url) {
+  await enforceRateLimit(
+    env,
+    `agenda:read:availability:${clientIp(request)}`,
+    180,
+    OTP_RATE_LIMIT_WINDOW_MS,
+    'Muitas consultas de horários. Aguarde alguns minutos e tente novamente.'
+  );
   const date = url.searchParams.get('date') || '';
   if (!isValidDate(date)) {
     throw new HttpError(400, 'Data inválida. Use o formato YYYY-MM-DD.');
@@ -3189,15 +3217,21 @@ async function handleAdminLogin(request, env, url) {
     getLoginAttempt(env, emailRateKey),
     getLoginAttempt(env, ipRateKey),
   ]);
-  if (
-    loginAttemptBlocked(attempt, MAX_LOGIN_ATTEMPTS) ||
-    loginAttemptBlocked(ipAttempt, MAX_LOGIN_ATTEMPTS_PER_IP)
-  ) {
-    throw new HttpError(
+  const blockedAttempts = [
+    loginAttemptBlocked(attempt, MAX_LOGIN_ATTEMPTS) ? attempt : null,
+    loginAttemptBlocked(ipAttempt, MAX_LOGIN_ATTEMPTS_PER_IP) ? ipAttempt : null,
+  ].filter(Boolean);
+  if (blockedAttempts.length) {
+    const retryAfterMs = Math.max(
+      ...blockedAttempts.map((row) => row.window_start + LOGIN_WINDOW_MS - Date.now())
+    );
+    const error = new HttpError(
       429,
       'Muitas tentativas de login. Aguarde 15 minutos e tente novamente.',
       'RATE_LIMITED'
     );
+    error.retryAfterSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+    throw error;
   }
 
   await verifyTurnstile(env, request, body.turnstileToken);
@@ -3295,15 +3329,21 @@ async function handleAdmin2faActivate(request, env, url) {
     getLoginAttempt(env, emailRateKey),
     getLoginAttempt(env, ipRateKey),
   ]);
-  if (
-    loginAttemptBlocked(attempt, MAX_LOGIN_ATTEMPTS) ||
-    loginAttemptBlocked(ipAttempt, MAX_LOGIN_ATTEMPTS_PER_IP)
-  ) {
-    throw new HttpError(
+  const blockedAttempts = [
+    loginAttemptBlocked(attempt, MAX_LOGIN_ATTEMPTS) ? attempt : null,
+    loginAttemptBlocked(ipAttempt, MAX_LOGIN_ATTEMPTS_PER_IP) ? ipAttempt : null,
+  ].filter(Boolean);
+  if (blockedAttempts.length) {
+    const retryAfterMs = Math.max(
+      ...blockedAttempts.map((row) => row.window_start + LOGIN_WINDOW_MS - Date.now())
+    );
+    const error = new HttpError(
       429,
       'Muitas tentativas de login. Aguarde 15 minutos e tente novamente.',
       'RATE_LIMITED'
     );
+    error.retryAfterSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+    throw error;
   }
 
   const admin = await env.DB.prepare('SELECT * FROM admins WHERE email = ?').bind(email).first();
@@ -4176,7 +4216,9 @@ async function handleApi(request, env, url) {
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     // Rotas públicas
-    if (path === '/api/services' && method === 'GET') return await handlePublicServices(env, url);
+    if (path === '/api/services' && method === 'GET') {
+      return await handlePublicServices(request, env, url);
+    }
     if (path === '/api/taxi/quote' && method === 'POST') return await handleTaxiQuote(request, env);
     if (path === '/api/bookings') {
       throw new HttpError(
@@ -4186,13 +4228,13 @@ async function handleApi(request, env, url) {
       );
     }
     if (path === '/api/agenda/config' && method === 'GET') {
-      return await handleAgendaConfig(env);
+      return await handleAgendaConfig(request, env);
     }
     if (path === '/api/agenda/days' && method === 'GET') {
-      return await handleAgendaDays(env, url);
+      return await handleAgendaDays(request, env, url);
     }
     if (path === '/api/agenda/availability' && method === 'GET') {
-      return await handleAgendaAvailability(env, url);
+      return await handleAgendaAvailability(request, env, url);
     }
     if (path === '/api/agenda/client' && method === 'GET') {
       return await handleAgendaClientLookup(request, env, url);
@@ -4256,7 +4298,11 @@ async function handleApi(request, env, url) {
     throw new HttpError(404, 'Rota não encontrada.', 'NOT_FOUND');
   } catch (error) {
     if (error instanceof HttpError) {
-      return errorJson(error.message, error.status, error.code);
+      const headers = {};
+      if (error.retryAfterSeconds) {
+        headers['Retry-After'] = String(Math.max(1, Math.ceil(error.retryAfterSeconds)));
+      }
+      return errorJson(error.message, error.status, error.code, headers);
     }
     console.error('Erro inesperado na API:', error);
     return errorJson('Erro interno. Tente novamente em instantes.', 500, 'INTERNAL_ERROR');

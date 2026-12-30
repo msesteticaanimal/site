@@ -54,7 +54,7 @@ async function call(method, path, body, { authenticated = false, ip, headers = {
   } catch {
     data = {};
   }
-  return { status: response.status, ...data };
+  return { status: response.status, responseHeaders: response.headers, ...data };
 }
 
 async function ok(method, path, body, options) {
@@ -203,6 +203,39 @@ test('API e assets enviam cabeçalhos de segurança, CSP Report-Only e HSTS', as
 
   const options = await call('OPTIONS', '/api/services');
   assert.equal(options.status, 204);
+});
+
+test('rate limit público da agenda retorna 429 com Retry-After', async () => {
+  const ip = '203.0.113.77';
+  const daysKey = sha256(`agenda:read:days:${ip}`);
+  await db
+    .prepare(
+      `INSERT INTO agenda_rate_limits (key, count, window_start)
+       VALUES (?, 999, ?)
+       ON CONFLICT(key) DO UPDATE SET count = excluded.count, window_start = excluded.window_start`
+    )
+    .bind(daysKey, Date.now())
+    .run();
+
+  const limited = await call('GET', '/api/agenda/days?days=1', undefined, { ip });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.code, 'RATE_LIMITED');
+  assert.ok(Number(limited.responseHeaders.get('retry-after')) >= 1);
+
+  const configIp = '203.0.113.78';
+  const configKey = sha256(`agenda:read:config:${configIp}`);
+  await db
+    .prepare(
+      `INSERT INTO agenda_rate_limits (key, count, window_start)
+       VALUES (?, 999, ?)
+       ON CONFLICT(key) DO UPDATE SET count = excluded.count, window_start = excluded.window_start`
+    )
+    .bind(configKey, Date.now())
+    .run();
+  const configLimited = await call('GET', '/api/agenda/config', undefined, { ip: configIp });
+  assert.equal(configLimited.status, 429);
+  assert.equal(configLimited.code, 'RATE_LIMITED');
+  assert.ok(Number(configLimited.responseHeaders.get('retry-after')) >= 1);
 });
 
 test('prova de trabalho em SHA-256 confere com node:crypto e resolve desafios', async () => {
