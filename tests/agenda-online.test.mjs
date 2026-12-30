@@ -1041,6 +1041,81 @@ test('Turnstile opcional exige token quando configurado', async () => {
   );
   assert.equal(withoutToken.status, 400);
   assert.equal(withoutToken.code, 'SECURITY_CHECK_FAILED');
+
+  const legacyIp = uniqueIp();
+  const legacyProof = await solveChallenge(legacyIp, env);
+  const legacyWithoutToken = await call(
+    'POST',
+    '/api/bookings',
+    {
+      tutorName: 'Legado',
+      petType: 'Cão',
+      petName: 'Mel',
+      serviceId: 8,
+      ...legacyProof,
+    },
+    { ip: legacyIp, env }
+  );
+  assert.equal(legacyWithoutToken.status, 400);
+  assert.equal(legacyWithoutToken.code, 'SECURITY_CHECK_FAILED');
+
+  const adminWithoutToken = await call(
+    'POST',
+    '/api/admin/login',
+    { email: 'admin@agenda.test', password: 'senha-teste' },
+    { env }
+  );
+  assert.equal(adminWithoutToken.status, 400);
+  assert.equal(adminWithoutToken.code, 'SECURITY_CHECK_FAILED');
+});
+
+test('Turnstile válido libera o agendamento após verificação no siteverify', async () => {
+  const env = {
+    DB: db,
+    TURNSTILE_SITE_KEY: 'site-key-teste',
+    TURNSTILE_SECRET_KEY: 'secret-key-teste',
+  };
+  const originalFetch = globalThis.fetch;
+  const verifiedSecrets = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (url === 'https://challenges.cloudflare.com/turnstile/v0/siteverify') {
+      verifiedSecrets.push(String(init.body || ''));
+      return new Response(JSON.stringify({ success: true, hostname: 'site.test' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return originalFetch(input, init);
+  };
+  try {
+    const ip = uniqueIp();
+    const proof = await solveChallenge(ip, env);
+    const date = await findOpenDate(2);
+    const created = await call(
+      'POST',
+      '/api/agenda/bookings',
+      {
+        tutorName: 'Com Token',
+        phone: '(51) 95555-0002',
+        petName: 'Nina',
+        species: 'cao',
+        size: 'P',
+        serviceIds: [8],
+        date,
+        time: '17:00',
+        turnstileToken: 'token-turnstile-valido',
+        ...proof,
+      },
+      { ip, env }
+    );
+    assert.equal(created.status, 201, created.error);
+    assert.equal(verifiedSecrets.length, 1);
+    assert.match(verifiedSecrets[0], /secret-key-teste/);
+    assert.match(verifiedSecrets[0], /token-turnstile-valido/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('painel configura horários, antecedências e datas bloqueadas', async () => {

@@ -14,6 +14,10 @@ const state = {
   schedule: null,
   assignment: null,
   finance: null,
+  turnstileSiteKey: '',
+  turnstileWidgetId: null,
+  turnstileToken: '',
+  turnstileInitPromise: null,
 };
 
 const WEEKDAY_NAMES = [
@@ -268,6 +272,101 @@ async function api(path, { method = 'GET', body } = {}) {
    Navegação entre telas
    -------------------------------------------------------------------------- */
 
+function loadAdminScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      if (window.turnstile) {
+        resolve();
+        return;
+      }
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('Falha ao carregar script.')), {
+        once: true,
+      });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('Falha ao carregar script.'));
+    document.head.appendChild(script);
+  });
+}
+
+function initAdminTurnstile() {
+  if (state.turnstileWidgetId !== null) return Promise.resolve();
+  if (state.turnstileInitPromise) return state.turnstileInitPromise;
+  state.turnstileInitPromise = (async () => {
+    try {
+      const config = await api('/api/agenda/config');
+      const siteKey = config.turnstileSiteKey || '';
+      if (!siteKey) return;
+      state.turnstileSiteKey = siteKey;
+      const container = ui.loginTurnstileContainer;
+      if (!container) return;
+      container.hidden = false;
+      container.textContent = 'Carregando verificação de segurança...';
+      await loadAdminScriptOnce(
+        'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+      );
+      if (!window.turnstile) throw new Error('turnstile indisponível');
+      container.replaceChildren();
+      state.turnstileWidgetId = window.turnstile.render(container, {
+        sitekey: siteKey,
+        callback: (token) => {
+          state.turnstileToken = token || '';
+        },
+        'expired-callback': () => {
+          state.turnstileToken = '';
+        },
+        'error-callback': () => {
+          state.turnstileToken = '';
+        },
+      });
+    } catch {
+      const container = ui.loginTurnstileContainer;
+      if (container) {
+        container.hidden = false;
+        container.textContent =
+          'Não foi possível carregar a verificação de segurança. Recarregue a página.';
+      }
+      state.turnstileInitPromise = null;
+    }
+  })();
+  return state.turnstileInitPromise;
+}
+
+function getAdminTurnstileToken() {
+  if (!state.turnstileSiteKey) return '';
+  if (state.turnstileToken) return state.turnstileToken;
+  if (window.turnstile && state.turnstileWidgetId !== null) {
+    try {
+      const token = window.turnstile.getResponse(state.turnstileWidgetId);
+      if (token) {
+        state.turnstileToken = token;
+        return token;
+      }
+    } catch {
+      // widget ainda não pronto
+    }
+  }
+  return '';
+}
+
+function resetAdminTurnstile() {
+  state.turnstileToken = '';
+  if (window.turnstile && state.turnstileWidgetId !== null) {
+    try {
+      window.turnstile.reset(state.turnstileWidgetId);
+    } catch {
+      // ignora se o widget não estiver mais na página
+    }
+  }
+}
+
 function showView(name) {
   ['loading', 'login', 'force-password', 'dashboard'].forEach((view) => {
     const element = document.getElementById(`view-${view}`);
@@ -277,6 +376,7 @@ function showView(name) {
   if (ui.userArea) {
     ui.userArea.hidden = name === 'login' || name === 'loading';
   }
+  if (name === 'login') initAdminTurnstile();
 }
 
 function getModals() {
@@ -366,18 +466,26 @@ async function handleLoginSubmit(event) {
     showAlert(ui.loginError, 'Informe e-mail e senha.');
     return;
   }
+  if (state.turnstileInitPromise) await state.turnstileInitPromise;
+  const turnstileToken = getAdminTurnstileToken();
+  if (state.turnstileSiteKey && !turnstileToken) {
+    showAlert(ui.loginError, 'Confirme a verificação de segurança antes de entrar.');
+    return;
+  }
 
   setBusy(ui.loginSubmit, true, 'Entrando...');
   try {
     const data = await api('/api/admin/login', {
       method: 'POST',
-      body: { email, password },
+      body: { email, password, turnstileToken },
     });
     state.admin = data.admin;
     state.loginPassword = password;
     ui.loginForm.reset();
+    resetAdminTurnstile();
     onAuthenticated();
   } catch (error) {
+    resetAdminTurnstile();
     showAlert(ui.loginError, error.message);
   } finally {
     setBusy(ui.loginSubmit, false);
@@ -479,6 +587,7 @@ async function handleLogout() {
   state.taxiSettings = null;
   state.assignment = null;
   state.finance = null;
+  resetAdminTurnstile();
   closeAllModals();
   showView('login');
   showAlert(ui.loginError, '');
@@ -2280,6 +2389,7 @@ function cacheUiElements() {
   ui.loginPassword = document.getElementById('login-password');
   ui.loginError = document.getElementById('login-error');
   ui.loginSubmit = document.getElementById('login-submit');
+  ui.loginTurnstileContainer = document.getElementById('admin-turnstile-container');
 
   ui.forcePasswordForm = document.getElementById('force-password-form');
   ui.forceCurrentPassword = document.getElementById('force-current-password');

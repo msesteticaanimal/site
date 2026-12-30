@@ -1103,6 +1103,12 @@ body {
   white-space: nowrap;
 }
 
+.admin-turnstile {
+  display: flex;
+  justify-content: center;
+  min-height: 65px;
+}
+
 .admin-privacy-link {
   margin: 16px 0 0;
   font-size: 0.78rem;

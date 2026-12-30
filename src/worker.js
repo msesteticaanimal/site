@@ -3071,6 +3071,8 @@ async function handleAdminLogin(request, env, url) {
     );
   }
 
+  await verifyTurnstile(env, request, body.turnstileToken);
+
   const admin = await env.DB.prepare('SELECT * FROM admins WHERE email = ?').bind(email).first();
   if (!admin) {
     await recordLoginFailure(env, rateKey);

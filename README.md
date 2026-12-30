@@ -149,9 +149,12 @@ Antes de publicar, rode `npm run check` e `npm test`.
   a cada 15 minutos, 30 cotações de Táxi Pet por IP a cada 15 minutos e 120 desafios por IP a
   cada 10 minutos.
 - Cloudflare Turnstile é opcional: para ativar, configure os secrets/variáveis
-  `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY` no Worker. Sem ambos definidos, a verificação
-  não é exibida e a proteção padrão (honeypot + PoW + limites) continua ativa. Não grave essas
-  chaves no repositório.
+  `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY` no Worker. Com ambos definidos, a verificação é
+  exigida no agendamento da agenda, no endpoint legado `/api/bookings`, na solicitação de OTP e
+  no login administrativo. Sem as chaves, a verificação não é exibida e a proteção padrão
+  (honeypot + PoW + limites) continua ativa. Não grave essas chaves no repositório.
+- Recomenda-se complementar com regras de rate limiting/WAF no Cloudflare para `/api/*` e
+  `/admin`, além do bloqueio já feito no Worker.
 
 ## Táxi Pet
 
