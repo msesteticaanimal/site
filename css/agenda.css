@@ -14,6 +14,15 @@ body.agenda-page {
   text-decoration: none;
 }
 
+.agenda-card .privacy-note {
+  color: var(--color-coffee-muted);
+}
+
+.agenda-card .privacy-note a {
+  color: var(--color-gold-ink);
+  text-decoration: underline;
+}
+
 .agenda-nav-actions .btn {
   white-space: nowrap;
 }
