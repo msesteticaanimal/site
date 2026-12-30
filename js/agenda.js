@@ -39,6 +39,8 @@
     lookupRequestId: 0,
     autoName: '',
     autoAddress: '',
+    petNameEdited: false,
+    petGuardTimers: [],
     registeredPets: [],
     quote: null,
     quoteAddress: '',
@@ -198,6 +200,38 @@
     if (element && element.classList) element.classList.add('is-invalid');
   }
 
+  function normalizeCopyText(value) {
+    return String(value || '').trim().toLocaleLowerCase('pt-BR');
+  }
+
+  function petNameWasCopiedFromTutor() {
+    const tutorInput = $('tutor-name');
+    const petInput = $('pet-name');
+    if (!tutorInput || !petInput) return false;
+    const tutor = normalizeCopyText(tutorInput.value);
+    const pet = normalizeCopyText(petInput.value);
+    return Boolean(tutor && pet && tutor === pet);
+  }
+
+  /* Navegadores podem preencher "Nome do pet" com o nome do tutor. Só limpamos
+     quando o campo do pet não foi editado manualmente pelo usuário. */
+  function clearCopiedPetName() {
+    if (state.petNameEdited || !petNameWasCopiedFromTutor()) return;
+    const petInput = $('pet-name');
+    petInput.value = '';
+    clearInvalid(petInput);
+    updateSummary();
+  }
+
+  function scheduleCopiedPetCleanup() {
+    state.petGuardTimers.forEach((timer) => clearTimeout(timer));
+    state.petGuardTimers = [0, 150, 600].map((delay) =>
+      setTimeout(() => {
+        clearCopiedPetName();
+      }, delay)
+    );
+  }
+
   function fillTutorFromClient(client) {
     const nameInput = $('tutor-name');
     const addressInput = $('address');
@@ -205,6 +239,7 @@
       nameInput.value = client.name;
       state.autoName = client.name;
       clearInvalid(nameInput);
+      scheduleCopiedPetCleanup();
     }
     if (
       client &&
@@ -261,6 +296,7 @@
   }
 
   function clearPetFields() {
+    state.petNameEdited = false;
     $('pet-name').value = '';
     $('pet-breed').value = '';
     $('notes').value = '';
@@ -276,6 +312,7 @@
   }
 
   function fillPetFromRegistered(pet, button) {
+    state.petNameEdited = true;
     $('pet-name').value = pet.name || '';
     $('pet-breed').value = pet.breed || '';
     $('notes').value = pet.notes || '';
@@ -1034,6 +1071,15 @@
       markInvalid(tutorInput);
       return { error: 'Informe seu nome completo.', focus: tutorInput };
     }
+    if (!state.petNameEdited && petNameWasCopiedFromTutor()) {
+      petInput.value = '';
+      updateSummary();
+      markInvalid(petInput);
+      return {
+        error: 'Confira o nome do pet: ele não deve repetir o nome do tutor.',
+        focus: petInput,
+      };
+    }
     const petName = petInput.value.trim();
     if (!petName) {
       markInvalid(petInput);
@@ -1311,13 +1357,26 @@
   function bindEvents() {
     const form = $('agenda-form');
     form.addEventListener('submit', handleSubmit);
+    form.addEventListener('beforeinput', (event) => {
+      if (event.target && event.target.id === 'pet-name') state.petNameEdited = true;
+    });
+    form.addEventListener('paste', (event) => {
+      if (event.target && event.target.id === 'pet-name') state.petNameEdited = true;
+    });
     form.addEventListener('input', (event) => {
       const target = event.target;
       if (target && target.classList) clearInvalid(target);
-      if (target && target.id === 'pet-name') updateSummary();
+      if (target && target.id === 'pet-name') {
+        updateSummary();
+        if (!state.petNameEdited) scheduleCopiedPetCleanup();
+      }
+      if (target && target.id === 'tutor-name') scheduleCopiedPetCleanup();
     });
     form.addEventListener('change', (event) => {
       const target = event.target;
+      if (target && (target.id === 'tutor-name' || target.id === 'pet-name')) {
+        scheduleCopiedPetCleanup();
+      }
       if (target && target.name === 'species') {
         const group = target.closest('.segmented');
         if (group) group.classList.remove('is-invalid');
@@ -1424,6 +1483,7 @@
     }
 
     bindEvents();
+    scheduleCopiedPetCleanup();
 
     try {
       await loadConfig();

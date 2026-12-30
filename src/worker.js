@@ -285,32 +285,161 @@ function parseRoles(value) {
 
 function parseServiceRoles(value) {
   const items = Array.isArray(value) ? value : [];
-  const roles = parseRoles(items.map((item) => item && item.role));
+  const roles = parseRoles(
+    items.map((item) => (typeof item === 'string' ? item : item && item.role))
+  );
   if (roles.length !== items.length) throw new HttpError(400, 'Função repetida no serviço.');
 
-  const rules = roles.map((role) => {
-    const { commissionType, commissionValue } = items.find((item) => item.role === role);
-    if (!COMMISSION_TYPES.includes(commissionType)) {
-      throw new HttpError(400, 'Tipo de repasse inválido.');
+  // A função define apenas quem executa o serviço. O Táxi Pet fica sempre com
+  // 100% para o motorista e banhista/tosador têm valores informados na solicitação.
+  return roles.map((role) => defaultRuleForRole(role));
+}
+
+function defaultRuleForRole(role) {
+  return role === 'motorista'
+    ? { role, commissionType: 'percent', commissionValue: 100 }
+    : { role, commissionType: 'fixed', commissionValue: 0 };
+}
+
+function normalizeRecordedRules(rules = []) {
+  return rules
+    .filter((rule) => rule && ROLES.includes(rule.role))
+    .map((rule) => defaultRuleForRole(rule.role));
+}
+
+function parseMoneyTextCents(raw) {
+  let text = String(raw || '').trim();
+  if (!text) return null;
+  if (text.includes(',')) text = text.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(text)) text = text.replace(/\./g, '');
+  const value = Number(text);
+  if (!Number.isFinite(value) || value < 0) return null;
+  return Math.round(value * 100);
+}
+
+function parseCatalogPrice(priceLabel) {
+  const text = String(priceLabel || '').trim();
+  const match = text.match(/R\$\s*([\d.]+(?:,\d{1,2})?)/i);
+  if (!match) return { cents: null, rule: 'manual' };
+  const cents = parseMoneyTextCents(match[1]);
+  if (cents === null) return { cents: null, rule: 'manual' };
+  return {
+    cents,
+    rule: /^\s*a\s+partir\s+de\b/i.test(text) ? 'minimum' : 'exact',
+  };
+}
+
+function isTaxiService(service) {
+  return Boolean(
+    service &&
+      (service.isTaxi ||
+        service.categoryLabel === 'Táxi Pet' ||
+        /^táxi pet$/i.test(String(service.name || '').trim()))
+  );
+}
+
+function toCentsOrNull(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return null;
+  return Math.round(number);
+}
+
+/* Calcula o preço de catálogo dos serviços da solicitação. O valor do Táxi Pet
+   vem da estimativa da rota; serviços "A consultar" e "A partir de" permitem
+   ajuste manual, mas nunca abaixo do mínimo do catálogo. */
+function buildBookingPricing(services, quote, estimatedPriceCents) {
+  const quoteCents = toCentsOrNull(quote && quote.estimatedPriceCents);
+  const fallbackTaxiCents = toCentsOrNull(estimatedPriceCents);
+  let hasTaxi = false;
+  let taxiCents = null;
+  let servicesTotalCents = 0;
+  let minimumTotalCents = 0;
+  let hasManual = false;
+  let hasMinimum = false;
+
+  const pricedServices = services.map((service) => {
+    const taxi = isTaxiService(service);
+    let priceCents = null;
+    let priceRule = 'manual';
+    if (taxi) {
+      hasTaxi = true;
+      priceCents = quoteCents ?? fallbackTaxiCents;
+      if (priceCents !== null) {
+        priceRule = 'exact';
+        if (taxiCents === null) taxiCents = priceCents;
+      } else {
+        const parsed = parseCatalogPrice(service.priceLabel);
+        priceCents = parsed.cents;
+        priceRule = parsed.rule;
+      }
+    } else {
+      const parsed = parseCatalogPrice(service.priceLabel);
+      priceCents = parsed.cents;
+      priceRule = parsed.rule;
     }
-    const label = `Repasse (${ROLE_LABELS[role]})`;
-    return {
-      role,
-      commissionType,
-      commissionValue:
-        commissionType === 'percent'
-          ? parseInteger(commissionValue, label, { min: 0, max: 100 })
-          : parseCents(commissionValue, label),
-    };
+
+    if (priceCents === null || priceRule === 'manual') {
+      hasManual = true;
+    } else {
+      if (priceRule === 'minimum') hasMinimum = true;
+      minimumTotalCents += priceCents;
+      if (!taxi) servicesTotalCents += priceCents;
+    }
+    return { ...service, isTaxi: taxi, priceCents, priceRule };
   });
 
-  const percentTotal = rules
-    .filter((rule) => rule.commissionType === 'percent')
-    .reduce((sum, rule) => sum + rule.commissionValue, 0);
-  if (percentTotal > 100) {
-    throw new HttpError(400, 'A soma dos percentuais de repasse não pode passar de 100%.');
+  const outsideArea = Boolean(quote && quote.outsideArea);
+  const exactOnly = !hasManual && !hasMinimum && !outsideArea;
+  return {
+    services: pricedServices,
+    hasTaxi,
+    taxiCents,
+    servicesTotalCents,
+    minimumTotalCents,
+    catalogTotalCents: exactOnly ? minimumTotalCents : null,
+    requiresManualPrice: !exactOnly,
+  };
+}
+
+function pricingSummary(pricing) {
+  if (!pricing) return null;
+  return {
+    hasTaxi: pricing.hasTaxi,
+    taxiCents: pricing.taxiCents,
+    servicesTotalCents: pricing.servicesTotalCents,
+    minimumTotalCents: pricing.minimumTotalCents,
+    catalogTotalCents: pricing.catalogTotalCents,
+    requiresManualPrice: pricing.requiresManualPrice,
+  };
+}
+
+function getTaxiPayoutCents(pricing, priceCents) {
+  if (!pricing || !pricing.hasTaxi) return 0;
+  if (pricing.taxiCents !== null) return Math.min(pricing.taxiCents, priceCents);
+  if (!pricing.servicesTotalCents) return priceCents;
+  return 0;
+}
+
+function validateBookingPrice(pricing, priceCents) {
+  if (!pricing) return;
+  if (!pricing.requiresManualPrice && pricing.catalogTotalCents !== null) {
+    if (priceCents !== pricing.catalogTotalCents) {
+      throw new HttpError(
+        400,
+        `O valor final deve ser ${formatBRL(pricing.catalogTotalCents)}, conforme o catálogo de serviços.`,
+        'CATALOG_PRICE_MISMATCH'
+      );
+    }
+    return;
   }
-  return rules;
+  if (priceCents < pricing.minimumTotalCents) {
+    throw new HttpError(
+      400,
+      `O valor final não pode ser menor que ${formatBRL(pricing.minimumTotalCents)}, conforme o catálogo de serviços.`,
+      'CATALOG_PRICE_MISMATCH'
+    );
+  }
 }
 
 function rowsToRules(rows = []) {
@@ -356,21 +485,18 @@ function mergeCurrentRulesForServices(currentByService, serviceIds) {
   return mergeRulesByRole(rows);
 }
 
-function computeCommissionCents(priceCents, { commissionType, commissionValue }) {
-  if (commissionType === 'fixed') return Math.min(commissionValue, priceCents);
-  return Math.round((priceCents * commissionValue) / 100);
-}
-
 /* Divide o repasse de cada função igualmente entre os responsáveis; os centavos
    que sobram vão para os primeiros da lista. */
-function computeAssignments(priceCents, rules, collaboratorsByRole) {
+function computeAssignments(roleTotals, rules, collaboratorsByRole) {
   return rules.map((rule) => {
     const collaborators = collaboratorsByRole.get(rule.role) || [];
-    const commissionCents = computeCommissionCents(priceCents, rule);
-    const share = Math.floor(commissionCents / collaborators.length);
-    const remainder = commissionCents % collaborators.length;
+    const totalCents = roleTotals.get(rule.role) || 0;
+    const share = collaborators.length ? Math.floor(totalCents / collaborators.length) : 0;
+    const remainder = collaborators.length ? totalCents % collaborators.length : 0;
     return {
       ...rule,
+      commissionType: rule.role === 'motorista' ? 'percent' : 'fixed',
+      commissionValue: rule.role === 'motorista' ? 100 : totalCents,
       collaborators: collaborators.map(({ id, name, active }, index) => ({
         id,
         name,
@@ -803,7 +929,7 @@ function rowToService(row, admin = false, roleRows = []) {
   if (admin) {
     service.active = Boolean(row.active);
     service.sortOrder = row.sort_order;
-    service.roles = rowsToRules(roleRows);
+    service.roles = rowsToRules(roleRows).map(({ role }) => defaultRuleForRole(role));
     service.createdAt = row.created_at;
     service.updatedAt = row.updated_at;
   }
@@ -1883,7 +2009,7 @@ async function handleCreateAgendaBooking(request, env, url) {
   )
     .bind(JSON.stringify(serviceIds))
     .all();
-  const recordedRules = mergeRulesByRole(ruleRows.results || []);
+  const recordedRules = normalizeRecordedRules(mergeRulesByRole(ruleRows.results || []));
 
   try {
     await env.DB.batch([
@@ -1959,6 +2085,7 @@ async function handleCreateAgendaBooking(request, env, url) {
     console.error('Falha ao atualizar cadastro do cliente:', error);
   }
 
+  const pricing = buildBookingPricing(services, quote, null);
   const booking = {
     id,
     tutorName,
@@ -1971,16 +2098,12 @@ async function handleCreateAgendaBooking(request, env, url) {
     notes,
     serviceId: services[0].id,
     serviceName,
-    services: services.map((service) => ({
-      id: service.id,
-      name: service.name,
-      categoryLabel: service.categoryLabel,
-      priceLabel: service.priceLabel,
-      isTaxi: Boolean(service.isTaxi),
-    })),
+    services: pricing.services,
     preferredPeriod: '',
     address,
     quote,
+    pricing: pricingSummary(pricing),
+    priceCents: null,
     status: 'novo',
     source: 'agenda',
     bookingDate: date,
@@ -2249,7 +2372,10 @@ async function handleCreateBooking(request, env, url) {
     ).bind(service.id),
     env.DB.prepare(
       `INSERT INTO booking_roles (booking_id, role, commission_type, commission_value)
-       SELECT (SELECT MAX(id) FROM bookings), role, commission_type, commission_value
+       SELECT (SELECT MAX(id) FROM bookings),
+              role,
+              CASE WHEN role = 'motorista' THEN 'percent' ELSE 'fixed' END,
+              CASE WHEN role = 'motorista' THEN 100 ELSE 0 END
          FROM service_roles
         WHERE service_id = ?`
     ).bind(service.id),
@@ -2260,6 +2386,7 @@ async function handleCreateBooking(request, env, url) {
     throw new Error('Não foi possível registrar a solicitação.');
   }
 
+  const pricing = buildBookingPricing([service], quote, null);
   const booking = {
     id,
     tutorName,
@@ -2268,20 +2395,14 @@ async function handleCreateBooking(request, env, url) {
     petType,
     serviceId: service.id,
     serviceName: service.name,
-    services: [
-      {
-        id: service.id,
-        name: service.name,
-        categoryLabel: service.categoryLabel,
-        priceLabel: service.priceLabel,
-        isTaxi: Boolean(service.isTaxi),
-      },
-    ],
+    services: pricing.services,
     preferredPeriod,
     petBreed,
     notes,
     address,
     quote,
+    pricing: pricingSummary(pricing),
+    priceCents: null,
     status: 'novo',
     source: 'site',
     createdAt: now,
@@ -2723,7 +2844,8 @@ async function handleAdminCollaborators(request, env, url) {
   return json({ ok: true, collaborator: await getCollaborator(env, id) });
 }
 
-const BOOKING_SELECT = `SELECT b.*, s.price_label AS service_price_label
+const BOOKING_SELECT = `SELECT b.*, s.price_label AS service_price_label,
+                               s.is_taxi AS service_is_taxi
                           FROM bookings b
                           LEFT JOIN services s ON s.id = b.service_id`;
 
@@ -2743,10 +2865,12 @@ async function rowsToBookings(env, rows) {
     ).bind(ids),
     env.DB.prepare('SELECT * FROM service_roles'),
     env.DB.prepare(
-      `SELECT booking_id, service_id, service_name, category_label, price_label, position
-         FROM booking_services
-        WHERE booking_id IN (SELECT value FROM json_each(?))
-        ORDER BY booking_id, position, id`
+      `SELECT bs.booking_id, bs.service_id, bs.service_name, bs.category_label,
+              bs.price_label, bs.position, s.is_taxi AS is_taxi
+         FROM booking_services bs
+         LEFT JOIN services s ON s.id = bs.service_id
+        WHERE bs.booking_id IN (SELECT value FROM json_each(?))
+        ORDER BY bs.booking_id, bs.position, bs.id`
     ).bind(ids),
   ]);
   const recordedByBooking = Map.groupBy(recorded.results, (row) => row.booking_id);
@@ -2760,6 +2884,10 @@ async function rowsToBookings(env, rows) {
       name: item.service_name,
       categoryLabel: item.category_label || '',
       priceLabel: item.price_label || '',
+      isTaxi: Boolean(item.is_taxi) || isTaxiService({
+        name: item.service_name,
+        categoryLabel: item.category_label,
+      }),
     }));
     const serviceIds = bookingServices.length
       ? [...new Set(bookingServices.map((item) => item.id).filter(Boolean))]
@@ -2800,18 +2928,18 @@ function rowToBooking(
     }
   }
 
-  // Até a conclusão vale a regra atual do serviço; depois, a registrada — exceto se
-  // o repasse ainda estava zerado, para permitir corrigir atendimentos já concluídos.
   const concluded = row.status === 'concluido';
-  const frozen = concluded && recordedRules.some((rule) => rule.commissionValue > 0);
-  const rules = currentRules.length && !frozen ? currentRules : recordedRules;
-  const collaboratorsByRole = Map.groupBy(collaborators, (collaborator) => collaborator.role);
-  const assignments = concluded
-    ? recordedRules.map((rule) => ({
-        ...rule,
-        collaborators: collaboratorsByRole.get(rule.role) || [],
-      }))
-    : computeAssignments(row.price_cents ?? 0, rules, collaboratorsByRole);
+  const baseRules = concluded
+    ? recordedRules.length
+      ? recordedRules
+      : currentRules
+    : currentRules.length
+    ? currentRules
+    : recordedRules;
+  const recordedByRole = new Map(recordedRules.map((rule) => [rule.role, rule]));
+  const savedByRole = Map.groupBy(collaborators, (collaborator) => collaborator.role);
+  const savedTotal = (role) =>
+    (savedByRole.get(role) || []).reduce((sum, item) => sum + item.amountCents, 0);
 
   const bookingServices = services.length
     ? services
@@ -2821,8 +2949,55 @@ function rowToBooking(
           name: row.service_name,
           categoryLabel: '',
           priceLabel: row.service_price_label || '',
+          isTaxi:
+            Boolean(row.service_is_taxi) ||
+            isTaxiService({ name: row.service_name, categoryLabel: '' }),
         },
       ];
+  const pricing = buildBookingPricing(bookingServices, quote, row.estimated_price_cents);
+
+  // Motorista recebe 100% do Táxi Pet. Banhista e tosador têm repasse manual,
+  // gravado em booking_roles como valor fixo ao salvar a solicitação.
+  const rules = ROLES.filter((role) => baseRules.some((rule) => rule.role === role)).map(
+    (role) => {
+      if (role === 'motorista') {
+        return { role, commissionType: 'percent', commissionValue: 100, autoTaxi: true };
+      }
+      const savedValue = savedTotal(role);
+      const recorded = recordedByRole.get(role);
+      const fallback =
+        recorded && recorded.commissionType === 'fixed' ? recorded.commissionValue : 0;
+      return {
+        role,
+        commissionType: 'fixed',
+        commissionValue: savedByRole.has(role) ? savedValue : fallback,
+        manual: true,
+      };
+    }
+  );
+
+  const assignments = rules.map((rule) => {
+    let saved = savedByRole.get(rule.role) || [];
+    if (rule.role === 'motorista' && !concluded && row.price_cents !== null && saved.length) {
+      // Em solicitações abertas, o motorista recebe sempre 100% do Táxi Pet.
+      const totalCents = getTaxiPayoutCents(pricing, row.price_cents);
+      const share = Math.floor(totalCents / saved.length);
+      const remainder = totalCents % saved.length;
+      saved = saved.map((item, index) => ({
+        ...item,
+        amountCents: share + (index < remainder ? 1 : 0),
+      }));
+    }
+    return {
+      ...rule,
+      collaborators: saved.map(({ id, name, active, amountCents }) => ({
+        id,
+        name,
+        active,
+        amountCents,
+      })),
+    };
+  });
 
   return {
     id: row.id,
@@ -2835,7 +3010,7 @@ function rowToBooking(
     petSize: row.pet_size || '',
     serviceId: row.service_id,
     serviceName: row.service_name,
-    services: bookingServices,
+    services: pricing.services,
     preferredPeriod: row.preferred_period,
     petBreed: row.pet_breed,
     notes: row.notes,
@@ -2846,6 +3021,7 @@ function rowToBooking(
     estimatedPriceCents: row.estimated_price_cents,
     servicePriceLabel: row.service_price_label,
     priceCents: row.price_cents,
+    pricing: pricingSummary(pricing),
     rules,
     assignments,
     quote,
@@ -2886,16 +3062,35 @@ async function handleAdminBookingAssignment(request, env, url, id) {
 
   const body = await readJsonBody(request);
   const priceCents = parseCents(body.priceCents, 'Valor final');
+  validateBookingPrice(booking.pricing, priceCents);
   const team = new Map(
     (await listCollaborators(env)).map((collaborator) => [collaborator.id, collaborator])
   );
+  const rawRoleAmounts =
+    body.roleAmounts && typeof body.roleAmounts === 'object' && !Array.isArray(body.roleAmounts)
+      ? body.roleAmounts
+      : {};
 
   const collaboratorsByRole = new Map();
+  const roleTotals = new Map();
   for (const { role } of booking.rules) {
     const requested = body.collaborators && body.collaborators[role];
     const ids = [...new Set(Array.isArray(requested) ? requested.map(Number) : [])];
     if (!ids.length) {
       throw new HttpError(400, `Selecione ao menos um responsável: ${ROLE_LABELS[role]}.`);
+    }
+    if (role === 'motorista') {
+      roleTotals.set(role, getTaxiPayoutCents(booking.pricing, priceCents));
+    } else {
+      const rawAmount = rawRoleAmounts[role];
+      if (rawAmount === undefined || rawAmount === null || rawAmount === '') {
+        throw new HttpError(
+          400,
+          `Informe o valor do repasse do ${ROLE_LABELS[role].toLowerCase()}.`,
+          'ROLE_AMOUNT_REQUIRED'
+        );
+      }
+      roleTotals.set(role, parseCents(rawAmount, `Repasse (${ROLE_LABELS[role]})`));
     }
     const assigned = booking.assignments.find((assignment) => assignment.role === role);
     const collaborators = ids
@@ -2915,7 +3110,7 @@ async function handleAdminBookingAssignment(request, env, url, id) {
     collaboratorsByRole.set(role, collaborators);
   }
 
-  const assignments = computeAssignments(priceCents, booking.rules, collaboratorsByRole);
+  const assignments = computeAssignments(roleTotals, booking.rules, collaboratorsByRole);
   assertPayoutsFitPrice(priceCents, assignments);
   await env.DB.batch([
     ...assignmentStatements(env, id, assignments),

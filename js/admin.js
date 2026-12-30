@@ -60,10 +60,6 @@ function formatKm(value) {
     .replace(/(,\d)0$/, '$1');
 }
 
-function commissionText({ commissionType, commissionValue }) {
-  return commissionType === 'fixed' ? formatBRL(commissionValue) : `${commissionValue}%`;
-}
-
 function makeEl(tag, className, text) {
   const element = document.createElement(tag);
   if (className) element.className = className;
@@ -419,11 +415,13 @@ function serviceToPayload(service) {
 }
 
 function serviceRolesText(rules) {
-  if (rules.every((rule) => !rule.commissionValue)) {
-    return `Repasse a definir: ${rules.map((rule) => ROLE_LABELS[rule.role]).join(' + ')}`;
-  }
-  return `Repasse: ${rules
-    .map((rule) => `${ROLE_LABELS[rule.role]} ${commissionText(rule)}`)
+  if (!Array.isArray(rules) || !rules.length) return 'Sem funções definidas';
+  return `Funções: ${rules
+    .map((rule) =>
+      rule.role === 'motorista'
+        ? `${ROLE_LABELS[rule.role]} (100% do Táxi Pet)`
+        : `${ROLE_LABELS[rule.role]} (valor manual)`
+    )
     .join(' + ')}`;
 }
 
@@ -566,51 +564,22 @@ function getServiceRoleRows() {
   return Array.from(document.querySelectorAll('[data-service-role]')).map((row) => ({
     role: row.dataset.serviceRole,
     checkbox: row.querySelector('input[type="checkbox"]'),
-    type: row.querySelector('select'),
-    value: row.querySelector('input[type="text"]'),
   }));
 }
 
-function syncServiceRoleRow({ checkbox, type, value }) {
-  type.disabled = !checkbox.checked;
-  value.disabled = !checkbox.checked;
-  value.placeholder = type.value === 'fixed' ? 'Ex.: R$ 25,00' : 'Ex.: 40%';
-}
-
 function fillServiceRoles(rules) {
-  getServiceRoleRows().forEach((row) => {
-    const rule = rules.find((item) => item.role === row.role);
-    row.checkbox.checked = Boolean(rule);
-    row.type.value = rule ? rule.commissionType : 'percent';
-    row.value.value = '';
-    if (rule && rule.commissionValue) {
-      row.value.value =
-        rule.commissionType === 'fixed'
-          ? centsToInput(rule.commissionValue)
-          : String(rule.commissionValue);
-    }
-    syncServiceRoleRow(row);
+  const list = Array.isArray(rules) ? rules : [];
+  getServiceRoleRows().forEach(({ role, checkbox }) => {
+    checkbox.checked = list.some((item) => (typeof item === 'string' ? item : item.role) === role);
   });
 }
 
 function readServiceRoles() {
-  const rules = getServiceRoleRows()
+  const roles = getServiceRoleRows()
     .filter(({ checkbox }) => checkbox.checked)
-    .map(({ role, type, value }) => {
-      const raw = value.value.trim() || '0';
-      if (type.value === 'fixed') {
-        const commissionValue = parseMoneyToCents(raw, `Repasse (${ROLE_LABELS[role]})`);
-        return { role, commissionType: 'fixed', commissionValue };
-      }
-      const commissionValue = Number(raw.replace('%', '').trim());
-      if (!Number.isInteger(commissionValue) || commissionValue < 0 || commissionValue > 100) {
-        throw new Error(`Repasse (${ROLE_LABELS[role]}): use um percentual inteiro de 0 a 100.`);
-      }
-      return { role, commissionType: 'percent', commissionValue };
-    });
-
-  if (!rules.length) throw new Error('Selecione ao menos uma função que executa o serviço.');
-  return rules;
+    .map(({ role }) => role);
+  if (!roles.length) throw new Error('Selecione ao menos uma função que executa o serviço.');
+  return roles;
 }
 
 function openServiceModal(service = null) {
@@ -629,9 +598,7 @@ function openServiceModal(service = null) {
   ui.serviceActive.checked = service ? Boolean(service.active) : true;
   ui.serviceFeatured.checked = service ? Boolean(service.featured) : false;
   ui.serviceIsTaxi.checked = service ? Boolean(service.isTaxi) : false;
-  fillServiceRoles(
-    service ? service.roles : [{ role: 'banhista', commissionType: 'percent', commissionValue: 0 }]
-  );
+  fillServiceRoles(service ? service.roles : ['banhista']);
   showAlert(ui.serviceFormError, '');
   openModal('service-modal');
   setTimeout(() => ui.serviceName.focus(), 50);
@@ -1253,11 +1220,21 @@ async function loadBookings() {
   }
 }
 
-function addBookingInfo(grid, label, value) {
-  const wrapper = makeEl('div');
+function addBookingInfo(grid, label, value, className = '') {
+  const wrapper = makeEl('div', className);
   wrapper.appendChild(makeEl('strong', '', `${label}: `));
   wrapper.appendChild(document.createTextNode(value || '—'));
   grid.appendChild(wrapper);
+  return wrapper;
+}
+
+function formatServicePrice(service) {
+  if (!service) return 'A consultar';
+  if (service.priceCents === null || service.priceCents === undefined || service.priceRule === 'manual') {
+    return service.priceLabel || 'A consultar';
+  }
+  const prefix = service.priceRule === 'minimum' ? 'A partir de ' : '';
+  return `${prefix}${formatBRL(service.priceCents)}`;
 }
 
 function formatDateBR(dateText) {
@@ -1306,13 +1283,44 @@ function createBookingItem(booking) {
     addBookingInfo(
       grid,
       'Data/horário',
-      `${formatDateBR(booking.bookingDate)} às ${booking.bookingTime}`
+      `${formatDateBR(booking.bookingDate)} às ${booking.bookingTime}`,
+      'booking-schedule'
     );
   } else {
     addBookingInfo(grid, 'Dia/Turno preferido', booking.preferredPeriod || 'A combinar');
   }
   addBookingInfo(grid, 'Origem', booking.source === 'agenda' ? 'Agenda online' : 'Formulário do site');
   main.appendChild(grid);
+
+  if (Array.isArray(booking.services) && booking.services.length) {
+    const servicesBox = makeEl('div', 'booking-services');
+    servicesBox.appendChild(makeEl('strong', '', 'Serviços e valores do catálogo'));
+    const list = document.createElement('ul');
+    booking.services.forEach((service) => {
+      const item = document.createElement('li');
+      item.appendChild(makeEl('span', '', service.name));
+      item.appendChild(makeEl('span', 'booking-service-price', formatServicePrice(service)));
+      list.appendChild(item);
+    });
+    servicesBox.appendChild(list);
+    const pricing = booking.pricing;
+    if (pricing) {
+      let totalText = '';
+      if (pricing.catalogTotalCents !== null && pricing.catalogTotalCents !== undefined) {
+        totalText = `Total pelo catálogo: ${formatBRL(pricing.catalogTotalCents)}`;
+      } else if (pricing.minimumTotalCents > 0) {
+        totalText = `Mínimo conhecido do catálogo: ${formatBRL(pricing.minimumTotalCents)} (valor final manual)`;
+      } else if (pricing.requiresManualPrice) {
+        totalText = 'Há serviço com valor a consultar: valor final manual';
+      }
+      if (pricing.hasTaxi && pricing.taxiCents !== null && pricing.taxiCents !== undefined) {
+        const taxiText = `Táxi Pet: ${formatBRL(pricing.taxiCents)} (100% do motorista)`;
+        totalText = totalText ? `${totalText} • ${taxiText}` : taxiText;
+      }
+      if (totalText) servicesBox.appendChild(makeEl('p', 'booking-pricing-total', totalText));
+    }
+    main.appendChild(servicesBox);
+  }
 
   if (booking.notes) {
     const notes = makeEl('div', 'admin-item-meta booking-notes');
@@ -1363,7 +1371,12 @@ function createBookingItem(booking) {
   );
   booking.assignments.forEach(({ role, collaborators }) => {
     const names = collaborators.map(({ name, amountCents }) => `${name} (${formatBRL(amountCents)})`);
-    addBookingInfo(assignment, ROLE_LABELS[role], names.join(', ') || 'a definir');
+    const suffix = role === 'motorista' ? ' (100% do Táxi Pet)' : ' (repasse manual)';
+    addBookingInfo(
+      assignment,
+      `${ROLE_LABELS[role]}${suffix}`,
+      names.join(', ') || 'a definir'
+    );
   });
   main.appendChild(assignment);
 
@@ -1452,8 +1465,20 @@ function isAssigned(booking) {
 }
 
 function suggestPriceCents(booking) {
-  if (booking.priceCents !== null) return booking.priceCents;
-  if (booking.estimatedPriceCents !== null) return booking.estimatedPriceCents;
+  if (booking.priceCents !== null && booking.priceCents !== undefined) return booking.priceCents;
+  const pricing = booking.pricing;
+  if (pricing) {
+    if (pricing.catalogTotalCents !== null && pricing.catalogTotalCents !== undefined) {
+      return pricing.catalogTotalCents;
+    }
+    if (Number.isFinite(pricing.minimumTotalCents) && pricing.minimumTotalCents > 0) {
+      return pricing.minimumTotalCents;
+    }
+    return null;
+  }
+  if (booking.estimatedPriceCents !== null && booking.estimatedPriceCents !== undefined) {
+    return booking.estimatedPriceCents;
+  }
   const match = String(booking.servicePriceLabel || '').match(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/);
   if (!match) return null;
   try {
@@ -1463,16 +1488,62 @@ function suggestPriceCents(booking) {
   }
 }
 
+function renderBookingServicesBreakdown(booking) {
+  ui.bookingServicesBreakdown.replaceChildren();
+  const services = Array.isArray(booking.services) ? booking.services : [];
+  services.forEach((service) => {
+    const row = makeEl('div', 'breakdown-row');
+    row.appendChild(makeEl('span', '', service.name));
+    row.appendChild(makeEl('strong', '', formatServicePrice(service)));
+    ui.bookingServicesBreakdown.appendChild(row);
+  });
+
+  const pricing = booking.pricing;
+  if (!pricing) return;
+  const summary = makeEl('div', 'breakdown-total');
+  if (pricing.catalogTotalCents !== null && pricing.catalogTotalCents !== undefined) {
+    summary.textContent = `Total pelo catálogo: ${formatBRL(pricing.catalogTotalCents)}`;
+  } else if (pricing.minimumTotalCents > 0) {
+    summary.textContent = `Mínimo conhecido do catálogo: ${formatBRL(pricing.minimumTotalCents)}`;
+  } else {
+    summary.textContent = 'Serviços sem preço fechado no catálogo: informe o valor final.';
+  }
+  if (pricing.hasTaxi && pricing.taxiCents !== null && pricing.taxiCents !== undefined) {
+    summary.textContent += ` • Táxi Pet: ${formatBRL(pricing.taxiCents)} (100% do motorista)`;
+  }
+  ui.bookingServicesBreakdown.appendChild(summary);
+}
+
+function bookingPriceHintText(booking) {
+  const pricing = booking.pricing;
+  if (!pricing) return `Preço no catálogo: ${booking.servicePriceLabel || 'não informado'}`;
+  if (!pricing.requiresManualPrice && pricing.catalogTotalCents !== null) {
+    return `Valor fechado pelo catálogo de serviços: ${formatBRL(pricing.catalogTotalCents)}.`;
+  }
+  const minimum =
+    pricing.minimumTotalCents > 0
+      ? `Mínimo do catálogo: ${formatBRL(pricing.minimumTotalCents)}. `
+      : '';
+  return `${minimum}Valor manual permitido porque há serviço a consultar/a partir de ou Táxi fora do raio padrão.`;
+}
+
 function createRoleFieldset(booking, rule) {
   const assignment = booking.assignments.find(({ role }) => role === rule.role);
   const assignedIds = assignment ? assignment.collaborators.map(({ id }) => id) : [];
   const options = state.collaborators.filter(
     ({ id, active, roles }) => roles.includes(rule.role) && (active || assignedIds.includes(id))
   );
+  const isDriver = rule.role === 'motorista';
 
   const fieldset = makeEl('fieldset', 'admin-field admin-fieldset');
   fieldset.appendChild(
-    makeEl('legend', '', `${ROLE_LABELS[rule.role]} — repasse de ${commissionText(rule)}`)
+    makeEl(
+      'legend',
+      '',
+      isDriver
+        ? 'Motorista — 100% do Táxi Pet (automático)'
+        : `${ROLE_LABELS[rule.role]} — valor do repasse (manual)`
+    )
   );
 
   if (!options.length) {
@@ -1491,6 +1562,50 @@ function createRoleFieldset(booking, rule) {
     });
     fieldset.appendChild(teamButton);
     return fieldset;
+  }
+
+  if (isDriver) {
+    const taxiCents = booking.pricing ? booking.pricing.taxiCents : null;
+    fieldset.appendChild(
+      makeEl(
+        'p',
+        'admin-muted assignment-auto-info',
+        taxiCents !== null && taxiCents !== undefined
+          ? `Repasse automático: 100% do Táxi Pet (${formatBRL(taxiCents)}), dividido entre os motoristas selecionados.`
+          : 'Repasse automático: 100% do valor do Táxi Pet, dividido entre os motoristas selecionados.'
+      )
+    );
+  } else {
+    const amountField = makeEl('div', 'admin-field assignment-role-amount');
+    const amountId = `booking-role-amount-${rule.role}`;
+    const amountLabel = makeEl(
+      'label',
+      '',
+      `Valor do repasse do ${ROLE_LABELS[rule.role].toLowerCase()} (R$) *`
+    );
+    amountLabel.htmlFor = amountId;
+    const amountInput = document.createElement('input');
+    amountInput.type = 'text';
+    amountInput.id = amountId;
+    amountInput.inputMode = 'decimal';
+    amountInput.dataset.roleAmount = rule.role;
+    amountInput.placeholder = 'Ex.: 30,00';
+    amountInput.required = true;
+    const hasSaved = assignment && assignment.collaborators.length > 0;
+    const savedTotal = hasSaved
+      ? assignment.collaborators.reduce((sum, item) => sum + item.amountCents, 0)
+      : 0;
+    if (hasSaved) {
+      amountInput.value = centsToInput(savedTotal);
+    } else if (rule.commissionValue > 0) {
+      amountInput.value = centsToInput(rule.commissionValue);
+    }
+    amountField.appendChild(amountLabel);
+    amountField.appendChild(amountInput);
+    amountField.appendChild(
+      makeEl('small', 'admin-hint', 'Digite o valor em reais. Será dividido entre os responsáveis marcados.')
+    );
+    fieldset.appendChild(amountField);
   }
 
   const list = makeEl('div', 'assignment-list');
@@ -1514,9 +1629,34 @@ function getRoleCheckboxes(role) {
   return Array.from(ui.bookingRoles.querySelectorAll(`input[data-role="${role}"]`));
 }
 
+function getRoleAmountInput(role) {
+  return ui.bookingRoles.querySelector(`input[data-role-amount="${role}"]`);
+}
+
+function getRoleTotalCents(booking, rule, priceCents) {
+  if (rule.role === 'motorista') {
+    if (priceCents === null) return null;
+    const pricing = booking.pricing || {};
+    if (!pricing.hasTaxi) return 0;
+    if (pricing.taxiCents !== null && pricing.taxiCents !== undefined) {
+      return Math.min(pricing.taxiCents, priceCents);
+    }
+    if (!pricing.servicesTotalCents) return priceCents;
+    return 0;
+  }
+  const input = getRoleAmountInput(rule.role);
+  if (!input) return 0;
+  try {
+    return parseMoneyToCents(input.value, `Repasse (${ROLE_LABELS[rule.role]})`);
+  } catch {
+    return null;
+  }
+}
+
 /* Prévia com a mesma divisão feita pela API ao salvar. */
 function updateAssignmentPreview() {
-  const { rules } = state.assignment.booking;
+  if (!state.assignment) return;
+  const { booking } = state.assignment;
   showAlert(ui.assignmentError, '');
   let priceCents = null;
   try {
@@ -1526,34 +1666,39 @@ function updateAssignmentPreview() {
   }
 
   let payoutsCents = 0;
-  rules.forEach((rule) => {
+  let missingRoleAmount = false;
+  booking.rules.forEach((rule) => {
+    const totalCents = getRoleTotalCents(booking, rule, priceCents);
+    if (rule.role !== 'motorista' && totalCents === null) missingRoleAmount = true;
+
     const checkboxes = getRoleCheckboxes(rule.role);
     const selected = checkboxes
       .filter((checkbox) => checkbox.checked)
       .sort((a, b) => Number(a.value) - Number(b.value));
-    const commissionCents =
-      rule.commissionType === 'fixed'
-        ? Math.min(rule.commissionValue, priceCents)
-        : Math.round((priceCents * rule.commissionValue) / 100);
 
     checkboxes.forEach((checkbox) => {
       const position = selected.indexOf(checkbox);
-      const amountCents =
-        Math.floor(commissionCents / selected.length) +
-        (position < commissionCents % selected.length ? 1 : 0);
-      const visible = position !== -1 && priceCents !== null;
-      checkbox.closest('label').querySelector('.assignment-amount').textContent = visible
-        ? formatBRL(amountCents)
-        : '';
+      let text = '';
+      if (position !== -1 && totalCents !== null) {
+        const share = Math.floor(totalCents / selected.length);
+        const remainder = totalCents % selected.length;
+        const amountCents = share + (position < remainder ? 1 : 0);
+        text = formatBRL(amountCents);
+      }
+      checkbox.closest('label').querySelector('.assignment-amount').textContent = text;
     });
-    payoutsCents += commissionCents;
+    if (totalCents !== null) payoutsCents += totalCents;
   });
 
   if (priceCents === null) {
     ui.assignmentPreview.textContent = 'Informe o valor final para calcular os repasses.';
-  } else if (rules.every((rule) => !rule.commissionValue)) {
+  } else if (missingRoleAmount) {
     ui.assignmentPreview.textContent =
-      'O repasse deste serviço ainda está em 0%. Defina os percentuais na aba Serviços.';
+      'Digite o valor do repasse de banhista/tosador para calcular a prévia.';
+  } else if (payoutsCents > priceCents) {
+    ui.assignmentPreview.textContent = `Os repasses somam ${formatBRL(
+      payoutsCents
+    )}, acima do valor final de ${formatBRL(priceCents)}.`;
   } else {
     ui.assignmentPreview.textContent = `Repasses: ${formatBRL(payoutsCents)} • Fica para a loja: ${formatBRL(
       priceCents - payoutsCents
@@ -1572,14 +1717,20 @@ async function openAssignmentModal(booking, { conclude = false } = {}) {
   }
 
   state.assignment = { booking, conclude };
+  const pricing = booking.pricing;
+  const manualPrice = !pricing || Boolean(pricing.requiresManualPrice);
   const priceCents = suggestPriceCents(booking);
+  const when =
+    booking.bookingDate && booking.bookingTime
+      ? ` • ${formatDateBR(booking.bookingDate)} às ${booking.bookingTime}`
+      : '';
   ui.assignmentTitle.textContent = `Responsáveis e valor — solicitação #${booking.id}`;
-  ui.assignmentSummary.textContent = `${booking.petName} (${booking.petType}) • ${booking.tutorName} • ${booking.serviceName}`;
+  ui.assignmentSummary.textContent = `${booking.petName} (${booking.petType}) • ${booking.tutorName}${when}`;
+  renderBookingServicesBreakdown(booking);
   ui.bookingPrice.value = priceCents === null ? '' : centsToInput(priceCents);
-  ui.bookingPriceHint.textContent =
-    booking.estimatedPriceCents === null
-      ? `Preço no catálogo: ${booking.servicePriceLabel || 'não informado'}`
-      : `Estimativa pela rota: ${formatBRL(booking.estimatedPriceCents)}`;
+  ui.bookingPrice.readOnly = !manualPrice;
+  ui.bookingPrice.classList.toggle('is-readonly', !manualPrice);
+  ui.bookingPriceHint.textContent = bookingPriceHintText(booking);
   ui.bookingRoles.replaceChildren(
     ...booking.rules.map((rule) => createRoleFieldset(booking, rule))
   );
@@ -1589,7 +1740,11 @@ async function openAssignmentModal(booking, { conclude = false } = {}) {
   ui.assignmentSaveBtn.dataset.idleText = saveText;
   updateAssignmentPreview();
   openModal('booking-assignment-modal');
-  setTimeout(() => ui.bookingPrice.focus(), 50);
+  setTimeout(() => {
+    const firstAmount = ui.bookingRoles.querySelector('[data-role-amount]');
+    if (firstAmount) firstAmount.focus();
+    else ui.bookingPrice.focus();
+  }, 50);
 }
 
 async function handleAssignmentSubmit(event) {
@@ -1598,6 +1753,7 @@ async function handleAssignmentSubmit(event) {
 
   const { booking, conclude } = state.assignment;
   const collaborators = {};
+  const roleAmounts = {};
   let priceCents;
   try {
     priceCents = parseMoneyToCents(ui.bookingPrice.value, 'Valor final');
@@ -1607,6 +1763,18 @@ async function handleAssignmentSubmit(event) {
         .map((checkbox) => Number(checkbox.value));
       if (!collaborators[role].length) {
         throw new Error(`Selecione ao menos um responsável: ${ROLE_LABELS[role]}.`);
+      }
+      if (role !== 'motorista') {
+        const input = getRoleAmountInput(role);
+        if (!input || !input.value.trim()) {
+          throw new Error(
+            `Informe o valor do repasse do ${ROLE_LABELS[role].toLowerCase()}.`
+          );
+        }
+        roleAmounts[role] = parseMoneyToCents(
+          input.value,
+          `Repasse (${ROLE_LABELS[role]})`
+        );
       }
     });
   } catch (error) {
@@ -1618,7 +1786,7 @@ async function handleAssignmentSubmit(event) {
   try {
     let data = await api(`/api/admin/bookings/${booking.id}/assignment`, {
       method: 'PUT',
-      body: { priceCents, collaborators },
+      body: { priceCents, collaborators, roleAmounts },
     });
     updateBooking(data.booking);
     if (conclude) {
@@ -1877,6 +2045,7 @@ function cacheUiElements() {
   ui.assignmentSummary = document.getElementById('booking-assignment-summary');
   ui.bookingPrice = document.getElementById('booking-price');
   ui.bookingPriceHint = document.getElementById('booking-price-hint');
+  ui.bookingServicesBreakdown = document.getElementById('booking-services-breakdown');
   ui.bookingRoles = document.getElementById('booking-roles');
   ui.assignmentPreview = document.getElementById('booking-assignment-preview');
   ui.assignmentError = document.getElementById('booking-assignment-error');
@@ -1918,15 +2087,8 @@ function bindEvents() {
         'input[name="service-category"][value="taxi"]'
       );
       if (taxiCheckbox) taxiCheckbox.checked = true;
-      fillServiceRoles([{ role: 'motorista', commissionType: 'percent', commissionValue: 0 }]);
+      fillServiceRoles(['motorista']);
     }
-  });
-  getServiceRoleRows().forEach((row) => {
-    row.checkbox.addEventListener('change', () => syncServiceRoleRow(row));
-    row.type.addEventListener('change', () => {
-      row.value.value = '';
-      syncServiceRoleRow(row);
-    });
   });
 
   document
@@ -1958,6 +2120,11 @@ function bindEvents() {
   ui.assignmentForm.addEventListener('submit', handleAssignmentSubmit);
   ui.bookingPrice.addEventListener('input', updateAssignmentPreview);
   ui.bookingRoles.addEventListener('change', updateAssignmentPreview);
+  ui.bookingRoles.addEventListener('input', (event) => {
+    if (event.target && event.target.matches('[data-role-amount]')) {
+      updateAssignmentPreview();
+    }
+  });
 
   ui.financePeriod.addEventListener('change', handleFinancePeriodChange);
   ui.financeCustomForm.addEventListener('submit', (event) => {

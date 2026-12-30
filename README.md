@@ -43,15 +43,20 @@ Antes de publicar, rode `npm run check` e `npm test`.
 
 - Cada colaborador tem uma ou mais funções: banhista, tosador e motorista. O cadastro não é
   excluído, só desativado, e uma função com atendimentos registrados não pode ser removida.
-- Cada serviço define quais funções o executam e o repasse de cada uma, em percentual ou valor
-  fixo, sobre o valor final do atendimento. Em "Banho + Tosa", por exemplo, banhista e tosador têm
-  repasses próprios. Essas regras não aparecem na API pública.
+- Cada serviço define apenas quais funções o executam (banhista, tosador e/ou motorista). Em
+  "Banho + Tosa", por exemplo, banhista e tosador executam o atendimento. Essas funções não
+  aparecem na API pública.
+- O repasse do Táxi Pet é sempre 100% do valor estimado do Táxi Pet para o motorista, dividido
+  igualmente quando há mais de um motorista. Os repasses de banhista e tosador são digitados
+  manualmente por função em cada solicitação; com mais de uma pessoa na mesma função, o valor é
+  dividido em partes iguais e os centavos que sobram vão para os primeiros cadastrados.
+- O valor final é calculado pelo catálogo (soma dos serviços + estimativa do Táxi Pet) e não pode
+  ser alterado quando todos os serviços têm preço fechado. Serviços "A consultar", "A partir de"
+  ou Táxi Pet fora do raio padrão permitem valor manual, nunca abaixo do mínimo conhecido do
+  catálogo. Os repasses somados também não podem ultrapassar o valor final.
 - Para concluir uma solicitação é preciso informar o valor final e ao menos um responsável por
-  função. Com mais de uma pessoa na mesma função, o repasse dela é dividido em partes iguais e os
-  centavos que sobram vão para os primeiros cadastrados.
-- Até a conclusão vale a regra atual do serviço; ao concluir, ela fica registrada e mudanças
-  posteriores não alteram o atendimento. A exceção é o que foi concluído com repasse zerado: ao
-  salvar os responsáveis de novo, a regra atual é aplicada.
+  função. Ao concluir, as funções e os valores de repasse ficam registrados e mudanças
+  posteriores não alteram o atendimento.
 - O financeiro soma os atendimentos concluídos pela data da conclusão, no horário de Brasília.
 
 ## Agenda online
@@ -68,9 +73,9 @@ Antes de publicar, rode `npm run check` e `npm test`.
   horário de funcionamento e pausa por dia da semana, capacidade por horário e datas bloqueadas.
   Padrão inicial: segunda a sábado, 09:00–19:00, pausa 12:00–13:00, horários de 60 minutos,
   capacidade 2, antecedência mínima de 60 minutos e máxima de 60 dias.
-- Solicitações com vários serviços guardam cada serviço em `booking_services`, na ordem escolhida.
-  Para repasses, cada função usa a regra mais alta entre os serviços (percentual tem preferência
-  sobre valor fixo no empate).
+- Solicitações com vários serviços guardam cada serviço em `booking_services`, na ordem escolhida,
+  com o respectivo preço do catálogo. O painel mostra a data e o horário escolhidos pelo cliente
+  e o detalhamento dos serviços para calcular o valor final.
 - As rotas públicas da agenda ficam em `/api/agenda/*` (configuração, dias, disponibilidade,
   consulta por telefone, desafio e criação). O formulário antigo em `/api/bookings` continua
   funcionando, também protegido por desafio.
@@ -91,4 +96,5 @@ Antes de publicar, rode `npm run check` e `npm test`.
 
 O cálculo consulta o OpenStreetMap (Nominatim) para geocodificar o endereço e o OSRM para a rota
 de carro, com cache no D1. A origem, bandeirada, valor por km, valor mínimo, ida/volta e raio
-máximo são configuráveis no painel administrativo.
+máximo são configuráveis no painel administrativo. O valor estimado do Táxi Pet é repassado 100%
+ao motorista responsável, separado dos valores de banhista e tosador.

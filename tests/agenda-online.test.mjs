@@ -379,6 +379,10 @@ test('agendamento com vários serviços, ocupação e autopreenchimento por tele
   assert.equal(saved.bookingDate, date);
   assert.equal(saved.bookingTime, '09:00');
   assert.equal(saved.services.length, 2);
+  assert.equal(saved.services[0].priceCents, 8990);
+  assert.equal(saved.services[1].priceCents, 2990);
+  assert.equal(saved.pricing.catalogTotalCents, 11980);
+  assert.equal(saved.pricing.requiresManualPrice, false);
   assert.deepEqual(saved.rules.map((rule) => rule.role), ['banhista', 'tosador']);
   assert.equal(saved.petSpecies, 'gato');
   assert.equal(saved.petSize, 'P');
@@ -386,6 +390,99 @@ test('agendamento com vários serviços, ocupação e autopreenchimento por tele
   const unknown = await ok('GET', '/api/agenda/client?phone=51999999999');
   assert.equal(unknown.found, false);
   assert.deepEqual(unknown.pets, []);
+});
+
+test('agenda com serviços e Táxi Pet soma o catálogo e repassa o táxi ao motorista', async () => {
+  const address = 'Rua Integração, 250, Alvorada/RS';
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO geo_cache (query_key, query_text, lat, lng, display_name) VALUES (?, ?, -30.0, -51.0, 'Rua Integração')`
+      )
+      .bind(sha256(address.toLowerCase()), address),
+    db.prepare(
+      `INSERT INTO route_cache (route_key, origin_lat, origin_lng, dest_lat, dest_lng, distance_m, duration_s)
+       VALUES ('-29.99717,-51.07232;-30,-51', -29.99717, -51.07232, -30, -51, 5000, 600)`
+    ),
+  ]);
+  const date = await findOpenDate(10);
+  const created = await createAgendaBooking({
+    date,
+    time: '11:00',
+    phone: '(51) 93222-0001',
+    tutorName: 'Táxi Combo',
+    petName: 'Nino',
+    serviceIds: [8, 7],
+    address,
+  });
+  assert.equal(created.status, 201, created.error);
+  const booking = created.booking;
+  assert.equal(booking.pricing.hasTaxi, true);
+  assert.equal(booking.pricing.taxiCents, 3300);
+  assert.equal(booking.pricing.servicesTotalCents, 5490);
+  assert.equal(booking.pricing.catalogTotalCents, 8790);
+  assert.equal(booking.pricing.requiresManualPrice, false);
+  assert.equal(booking.services.length, 2);
+  assert.equal(booking.services.find((service) => service.id === 8).priceCents, 5490);
+  assert.equal(booking.services.find((service) => service.id === 7).priceCents, 3300);
+  assert.equal(booking.services.find((service) => service.id === 7).isTaxi, true);
+
+  const banhista = (
+    await ok(
+      'POST',
+      '/api/admin/collaborators',
+      { name: 'Bia Banho', roles: ['banhista'] },
+      { authenticated: true }
+    )
+  ).collaborator;
+  const motorista = (
+    await ok(
+      'POST',
+      '/api/admin/collaborators',
+      { name: 'Caio Motorista', roles: ['motorista'] },
+      { authenticated: true }
+    )
+  ).collaborator;
+
+  const collaboratorPayload = {
+    banhista: [banhista.id],
+    motorista: [motorista.id],
+  };
+  const wrongPrice = await call(
+    'PUT',
+    `/api/admin/bookings/${booking.id}/assignment`,
+    {
+      priceCents: 8800,
+      collaborators: collaboratorPayload,
+      roleAmounts: { banhista: 3000 },
+    },
+    { authenticated: true }
+  );
+  assert.equal(wrongPrice.status, 400);
+  assert.equal(wrongPrice.code, 'CATALOG_PRICE_MISMATCH');
+
+  const saved = await ok(
+    'PUT',
+    `/api/admin/bookings/${booking.id}/assignment`,
+    {
+      priceCents: 8790,
+      collaborators: collaboratorPayload,
+      roleAmounts: { banhista: 3000 },
+    },
+    { authenticated: true }
+  );
+  assert.equal(saved.booking.priceCents, 8790);
+  assert.deepEqual(
+    saved.booking.assignments.map(({ role, collaborators }) => [
+      role,
+      collaborators.map(({ name, amountCents }) => `${name}:${amountCents}`),
+    ]),
+    [
+      ['banhista', ['Bia Banho:3000']],
+      ['motorista', ['Caio Motorista:3300']],
+    ]
+  );
+  assert.equal(saved.booking.rules.find(({ role }) => role === 'motorista').commissionValue, 100);
 });
 
 test('capacidade do horário, conflito e cancelamento liberam vaga', async () => {

@@ -68,19 +68,16 @@ async function createCollaborator(name, roles) {
   return (await ok('POST', '/api/admin/collaborators', { name, roles })).collaborator;
 }
 
-const servicePayload = (name, roles) => ({
+const servicePayload = (name, roles, priceLabel = 'R$ 100,00') => ({
   name,
   categoryLabel: 'Teste',
   categories: ['banho'],
-  priceLabel: 'R$ 100,00',
+  priceLabel,
   roles,
 });
 
-const percent = (role, commissionValue) => ({ role, commissionType: 'percent', commissionValue });
-const fixed = (role, commissionValue) => ({ role, commissionType: 'fixed', commissionValue });
-
-async function createService(name, roles) {
-  return (await ok('POST', '/api/admin/services', servicePayload(name, roles))).service;
+async function createService(name, roles, priceLabel) {
+  return (await ok('POST', '/api/admin/services', servicePayload(name, roles, priceLabel))).service;
 }
 
 async function createBooking(service, extra = {}) {
@@ -103,8 +100,12 @@ async function createBooking(service, extra = {}) {
   return result.booking;
 }
 
-const assign = (booking, priceCents, collaborators) =>
-  call('PUT', `/api/admin/bookings/${booking.id}/assignment`, { priceCents, collaborators });
+const assign = (booking, priceCents, collaborators, roleAmounts = {}) =>
+  call('PUT', `/api/admin/bookings/${booking.id}/assignment`, {
+    priceCents,
+    collaborators,
+    roleAmounts,
+  });
 
 const setStatus = (booking, status) =>
   call('PATCH', `/api/admin/bookings/${booking.id}`, { status });
@@ -163,7 +164,15 @@ test('migração define as funções do catálogo e preserva as solicitações e
   assert.deepEqual(rolesOf(8), ['banhista']);
   assert.deepEqual(rolesOf(18), ['banhista', 'tosador']);
   assert.deepEqual(rolesOf(23), ['tosador']);
-  assert.ok(services.every(({ roles }) => roles.every((rule) => rule.commissionValue === 0)));
+
+  const allRules = services.flatMap((service) => service.roles);
+  assert.ok(
+    allRules.every((rule) =>
+      rule.role === 'motorista'
+        ? rule.commissionType === 'percent' && rule.commissionValue === 100
+        : rule.commissionType === 'fixed' && rule.commissionValue === 0
+    )
+  );
 
   const { bookings } = await ok('GET', '/api/admin/bookings');
   const [first, second] = [1, 2].map((id) => bookings.find((booking) => booking.id === id));
@@ -185,8 +194,10 @@ test('colaborador acumula funções e não perde função com histórico', async
   assert.deepEqual(person.roles, ['banhista', 'tosador', 'motorista']);
   assert.equal((await call('POST', '/api/admin/collaborators', { name: 'Sem função', roles: [] })).status, 400);
 
-  const booking = await createBooking(await createService('Histórico', [percent('banhista', 10)]));
-  assert.ok((await assign(booking, 1000, { banhista: [person.id] })).ok);
+  const booking = await createBooking(await createService('Histórico', ['banhista']));
+  assert.ok(
+    (await assign(booking, 10000, { banhista: [person.id] }, { banhista: 1500 })).ok
+  );
 
   const path = `/api/admin/collaborators/${person.id}`;
   const blocked = await call('PUT', path, { name: 'Duda', roles: ['tosador'] });
@@ -196,18 +207,56 @@ test('colaborador acumula funções e não perde função com histórico', async
   assert.equal(updated.collaborator.active, false);
 });
 
-test('banho e tosa pagam cada função com o próprio percentual', async () => {
+test('valor final respeita o catálogo e banhista/tosador recebem repasse manual por função', async () => {
   const ana = await createCollaborator('Ana', ['banhista']);
   const caio = await createCollaborator('Caio', ['tosador']);
-  const service = await createService('Combo', [percent('banhista', 15), percent('tosador', 35)]);
+  const service = await createService('Combo', ['banhista', 'tosador'], 'R$ 119,90');
   const booking = await createBooking(service);
+  assert.equal(booking.pricing.catalogTotalCents, 11990);
+  assert.equal(booking.pricing.requiresManualPrice, false);
 
-  const missing = await assign(booking, 11990, { tosador: [caio.id] });
+  const wrongPrice = await assign(
+    booking,
+    11900,
+    { banhista: [ana.id], tosador: [caio.id] },
+    { banhista: 1500, tosador: 3500 }
+  );
+  assert.equal(wrongPrice.status, 400);
+  assert.equal(wrongPrice.code, 'CATALOG_PRICE_MISMATCH');
+
+  const missing = await assign(
+    booking,
+    11990,
+    { tosador: [caio.id] },
+    { banhista: 1500, tosador: 3500 }
+  );
   assert.match(missing.error, /Banhista/);
-  const wrongRole = await assign(booking, 11990, { banhista: [caio.id], tosador: [caio.id] });
+
+  const missingAmount = await assign(
+    booking,
+    11990,
+    { banhista: [ana.id], tosador: [caio.id] },
+    { banhista: 1500 }
+  );
+  assert.equal(missingAmount.status, 400);
+  assert.equal(missingAmount.code, 'ROLE_AMOUNT_REQUIRED');
+  assert.match(missingAmount.error, /tosador/i);
+
+  const wrongRole = await assign(
+    booking,
+    11990,
+    { banhista: [caio.id], tosador: [caio.id] },
+    { banhista: 1500, tosador: 3500 }
+  );
   assert.equal(wrongRole.status, 400);
 
-  const saved = await assign(booking, 11990, { banhista: [ana.id], tosador: [caio.id] });
+  const saved = await assign(
+    booking,
+    11990,
+    { banhista: [ana.id], tosador: [caio.id] },
+    { banhista: 1799, tosador: 4197 }
+  );
+  assert.ok(saved.ok, saved.error);
   assert.deepEqual(amounts(saved.booking), [
     ['banhista', 'Ana:1799'],
     ['tosador', 'Caio:4197'],
@@ -217,109 +266,213 @@ test('banho e tosa pagam cada função com o próprio percentual', async () => {
 test('vários responsáveis dividem o repasse sem perder centavos', async () => {
   const people = [];
   for (const name of ['P1', 'P2', 'P3']) people.push(await createCollaborator(name, ['banhista']));
-  const booking = await createBooking(await createService('Trio', [percent('banhista', 100)]));
+  const booking = await createBooking(await createService('Trio', ['banhista']));
   const ids = people.map(({ id }) => id).reverse();
 
-  const saved = await assign(booking, 1000, { banhista: [...ids, ids[0]] });
+  const saved = await assign(
+    booking,
+    10000,
+    { banhista: [...ids, ids[0]] },
+    { banhista: 1000 }
+  );
+  assert.ok(saved.ok, saved.error);
   assert.deepEqual(amounts(saved.booking), [['banhista', 'P1:334', 'P2:333', 'P3:333']]);
 });
 
-test('conclusão exige responsáveis e congela a regra vigente', async () => {
+test('conclusão exige responsáveis e congela os valores manuais registrados', async () => {
   const eva = await createCollaborator('Eva', ['banhista']);
-  const service = await createService('Congelado', [percent('banhista', 0)]);
+  const tiago = await createCollaborator('Tiago', ['tosador']);
+  const service = await createService('Congelado', ['banhista', 'tosador']);
   const booking = await createBooking(service);
-  const changeRule = (value) =>
-    ok('PUT', `/api/admin/services/${service.id}`, servicePayload('Congelado', [percent('banhista', value)]));
+  const collabs = { banhista: [eva.id], tosador: [tiago.id] };
 
   const early = await setStatus(booking, 'concluido');
   assert.equal(early.code, 'ASSIGNMENT_REQUIRED');
 
-  await assign(booking, 10000, { banhista: [eva.id] });
-  await changeRule(40);
+  await assign(booking, 10000, collabs, { banhista: 4000, tosador: 1000 });
   const concluded = await setStatus(booking, 'concluido');
-  assert.deepEqual(amounts(concluded.booking), [['banhista', 'Eva:4000']]);
+  assert.ok(concluded.ok, concluded.error);
+  assert.deepEqual(amounts(concluded.booking), [
+    ['banhista', 'Eva:4000'],
+    ['tosador', 'Tiago:1000'],
+  ]);
 
-  await changeRule(50);
-  const corrected = await assign(booking, 20000, { banhista: [eva.id] });
-  assert.deepEqual(amounts(corrected.booking), [['banhista', 'Eva:8000']]);
+  const corrected = await assign(booking, 10000, collabs, { banhista: 5000, tosador: 2000 });
+  assert.ok(corrected.ok, corrected.error);
+  assert.deepEqual(amounts(corrected.booking), [
+    ['banhista', 'Eva:5000'],
+    ['tosador', 'Tiago:2000'],
+  ]);
   assert.equal(corrected.booking.completedAt, concluded.booking.completedAt);
 
   const reopened = await setStatus(booking, 'em_andamento');
   assert.equal(reopened.booking.completedAt, null);
-  assert.deepEqual(amounts(reopened.booking), [['banhista', 'Eva:10000']]);
-});
+  assert.deepEqual(amounts(reopened.booking), [
+    ['banhista', 'Eva:5000'],
+    ['tosador', 'Tiago:2000'],
+  ]);
 
-test('atendimento concluído com 0% pode receber a regra definida depois', async () => {
-  const gil = await createCollaborator('Gil', ['banhista']);
-  const service = await createService('Sem regra', [percent('banhista', 0)]);
-  const booking = await createBooking(service);
-  await assign(booking, 5000, { banhista: [gil.id] });
-  await setStatus(booking, 'concluido');
-
-  await ok('PUT', `/api/admin/services/${service.id}`, servicePayload('Sem regra', [fixed('banhista', 1500)]));
+  assert.ok((await setStatus(booking, 'concluido')).ok);
+  await ok('PUT', `/api/admin/services/${service.id}`, servicePayload('Congelado', ['banhista'], 'R$ 200,00'));
   const listed = (await ok('GET', '/api/admin/bookings')).bookings.find(({ id }) => id === booking.id);
-  assert.deepEqual(amounts(listed), [['banhista', 'Gil:0']]);
-
-  const saved = await assign(booking, 5000, { banhista: [gil.id] });
-  assert.deepEqual(amounts(saved.booking), [['banhista', 'Gil:1500']]);
+  assert.deepEqual(listed.rules.map(({ role }) => role), ['banhista', 'tosador']);
+  assert.deepEqual(amounts(listed), [
+    ['banhista', 'Eva:5000'],
+    ['tosador', 'Tiago:2000'],
+  ]);
 });
 
-test('valida regras de repasse, cadastro inativo e solicitação cancelada', async () => {
-  const over = [percent('banhista', 60), percent('tosador', 50)];
-  assert.match((await call('POST', '/api/admin/services', servicePayload('Acima', over))).error, /100%/);
-  assert.equal((await call('POST', '/api/admin/services', servicePayload('Vazio', []))).status, 400);
+test('serviços a consultar ou a partir de permitem valor manual com mínimo do catálogo', async () => {
+  const bruna = await createCollaborator('Bruna', ['banhista']);
+
+  const consult = await createService('Sob consulta', ['banhista'], 'A consultar');
+  const consultBooking = await createBooking(consult);
+  assert.equal(consultBooking.pricing.catalogTotalCents, null);
+  assert.equal(consultBooking.pricing.minimumTotalCents, 0);
+  assert.equal(consultBooking.pricing.requiresManualPrice, true);
+  assert.equal(consultBooking.services[0].priceRule, 'manual');
+  const consultSaved = await assign(
+    consultBooking,
+    4500,
+    { banhista: [bruna.id] },
+    { banhista: 2000 }
+  );
+  assert.ok(consultSaved.ok, consultSaved.error);
+
+  const from = await createService('A partir', ['banhista'], 'A partir de R$ 129,90');
+  const fromBooking = await createBooking(from);
+  assert.equal(fromBooking.pricing.catalogTotalCents, null);
+  assert.equal(fromBooking.pricing.minimumTotalCents, 12990);
+  assert.equal(fromBooking.pricing.requiresManualPrice, true);
+  assert.equal(fromBooking.services[0].priceRule, 'minimum');
+
+  const below = await assign(
+    fromBooking,
+    12989,
+    { banhista: [bruna.id] },
+    { banhista: 5000 }
+  );
+  assert.equal(below.status, 400);
+  assert.equal(below.code, 'CATALOG_PRICE_MISMATCH');
+  const atMinimum = await assign(
+    fromBooking,
+    12990,
+    { banhista: [bruna.id] },
+    { banhista: 5000 }
+  );
+  assert.ok(atMinimum.ok, atMinimum.error);
+  const above = await assign(
+    fromBooking,
+    15000,
+    { banhista: [bruna.id] },
+    { banhista: 5000 }
+  );
+  assert.ok(above.ok, above.error);
+});
+
+test('valida repasses, cadastro inativo e solicitação cancelada', async () => {
+  assert.equal(
+    (await call('POST', '/api/admin/services', servicePayload('Vazio', []))).status,
+    400
+  );
+  assert.equal(
+    (
+      await call(
+        'POST',
+        '/api/admin/services',
+        servicePayload('Função repetida', ['banhista', 'banhista'])
+      )
+    ).status,
+    400
+  );
 
   const hugo = await createCollaborator('Hugo', ['banhista', 'tosador']);
-  const service = await createService('Fixo', [fixed('banhista', 3000), fixed('tosador', 3000)]);
+  const service = await createService('Fixo', ['banhista', 'tosador']);
   const booking = await createBooking(service);
   const both = { banhista: [hugo.id], tosador: [hugo.id] };
-  assert.match((await assign(booking, 5000, both)).error, /acima do valor final/);
-  assert.ok((await assign(booking, 6000, both)).ok);
+
+  const negative = await assign(booking, 10000, both, { banhista: -1, tosador: 3000 });
+  assert.equal(negative.status, 400);
+  const missing = await assign(booking, 10000, both, {});
+  assert.equal(missing.status, 400);
+  assert.equal(missing.code, 'ROLE_AMOUNT_REQUIRED');
+  const over = await assign(booking, 10000, both, { banhista: 6000, tosador: 5000 });
+  assert.match(over.error, /acima do valor final/);
+  assert.ok((await assign(booking, 10000, both, { banhista: 6000, tosador: 4000 })).ok);
 
   await ok('PUT', `/api/admin/collaborators/${hugo.id}`, { ...hugo, active: false });
-  assert.ok((await assign(booking, 7000, both)).ok, 'quem já estava no atendimento continua');
-  assert.match((await assign(await createBooking(service), 7000, both)).error, /inativo/);
+  assert.ok(
+    (await assign(booking, 10000, both, { banhista: 6000, tosador: 4000 })).ok,
+    'quem já estava no atendimento continua'
+  );
+  assert.match(
+    (await assign(await createBooking(service), 10000, both, { banhista: 1000, tosador: 1000 }))
+      .error,
+    /inativo/
+  );
 
   await setStatus(booking, 'cancelado');
-  assert.equal((await assign(booking, 7000, both)).status, 400);
+  assert.equal(
+    (await assign(booking, 10000, both, { banhista: 1000, tosador: 1000 })).status,
+    400
+  );
 });
 
-test('excluir o serviço não apaga a regra das solicitações abertas', async () => {
+test('excluir o serviço não apaga as funções nem o preço das solicitações abertas', async () => {
   const iris = await createCollaborator('Iris', ['tosador']);
-  const service = await createService('Excluído', [percent('tosador', 30)]);
+  const service = await createService('Excluído', ['tosador'], 'R$ 100,00');
   const booking = await createBooking(service);
   await ok('DELETE', `/api/admin/services/${service.id}`);
 
-  const saved = await assign(booking, 10000, { tosador: [iris.id] });
+  const saved = await assign(booking, 10000, { tosador: [iris.id] }, { tosador: 3000 });
+  assert.ok(saved.ok, saved.error);
   assert.deepEqual(amounts(saved.booking), [['tosador', 'Iris:3000']]);
 });
 
 test('financeiro consolida por pessoa e conta cada atendimento uma vez', async () => {
   const joao = await createCollaborator('João', ['banhista', 'tosador']);
   const lia = await createCollaborator('Lia', ['banhista']);
-  const combo = await createService('Consolidado', [percent('banhista', 20), percent('tosador', 30)]);
+  const combo = await createService('Consolidado', ['banhista', 'tosador']);
   const day = '2026-05-10';
 
   const first = await createBooking(combo);
-  await assign(first, 10000, { banhista: [joao.id], tosador: [joao.id] });
+  await assign(
+    first,
+    10000,
+    { banhista: [joao.id], tosador: [joao.id] },
+    { banhista: 2000, tosador: 3000 }
+  );
   await concludeAt(first, `${day}T15:00:00.000Z`);
   const second = await createBooking(combo);
-  await assign(second, 20000, { banhista: [lia.id], tosador: [joao.id] });
+  await assign(
+    second,
+    10000,
+    { banhista: [lia.id], tosador: [joao.id] },
+    { banhista: 1500, tosador: 3000 }
+  );
   await concludeAt(second, `${day}T16:00:00.000Z`);
-  await assign(await createBooking(combo), 90000, { banhista: [lia.id], tosador: [joao.id] });
+
+  const openService = await createService('Avulsa manual', ['banhista', 'tosador'], 'A consultar');
+  const open = await createBooking(openService);
+  await assign(
+    open,
+    90000,
+    { banhista: [lia.id], tosador: [joao.id] },
+    { banhista: 10000, tosador: 20000 }
+  );
 
   const report = await financeOn(day);
   assert.deepEqual(report.totals, {
     bookingsCount: 2,
-    revenueCents: 30000,
-    payoutsCents: 15000,
-    byRole: { banhista: 6000, tosador: 9000, motorista: 0 },
+    revenueCents: 20000,
+    payoutsCents: 9500,
+    byRole: { banhista: 3500, tosador: 6000, motorista: 0 },
   });
   assert.deepEqual(
     report.collaborators.map(({ name, bookingsCount, totalCents }) => [name, bookingsCount, totalCents]),
     [
-      ['João', 2, 11000],
-      ['Lia', 1, 4000],
+      ['João', 2, 8000],
+      ['Lia', 1, 1500],
     ]
   );
   assert.deepEqual(
@@ -330,10 +483,10 @@ test('financeiro consolida por pessoa e conta cada atendimento uma vez', async (
 
 test('período do financeiro segue o dia em Brasília', async () => {
   const nina = await createCollaborator('Nina', ['banhista']);
-  const service = await createService('Virada', [percent('banhista', 50)]);
+  const service = await createService('Virada', ['banhista'], 'R$ 10,00');
   for (const completedAt of ['2026-03-01T02:59:59.999Z', '2026-03-01T03:00:00.000Z']) {
     const booking = await createBooking(service);
-    await assign(booking, 1000, { banhista: [nina.id] });
+    await assign(booking, 1000, { banhista: [nina.id] }, { banhista: 500 });
     await concludeAt(booking, completedAt);
   }
 
@@ -346,9 +499,9 @@ test('período do financeiro segue o dia em Brasília', async () => {
 
 test('relatório funciona com mais de 100 atendimentos', async () => {
   const olga = await createCollaborator('Olga', ['banhista']);
-  const service = await createService('Volume', [percent('banhista', 10)]);
+  const service = await createService('Volume', ['banhista'], 'R$ 10,00');
   const template = await createBooking(service);
-  await assign(template, 1000, { banhista: [olga.id] });
+  await assign(template, 1000, { banhista: [olga.id] }, { banhista: 100 });
   await concludeAt(template, '2026-07-01T12:00:00.000Z');
 
   const numbers = 'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 149)';
@@ -358,8 +511,8 @@ test('relatório funciona com mais de 100 atendimentos', async () => {
        ${numbers} SELECT 10000 + i, 'T', 'P', 'Cão', 'Volume', 'concluido', 1000, '2026-07-01T12:00:00.000Z' FROM n`
     ),
     db.prepare(
-      `INSERT INTO booking_roles (booking_id, role, commission_value)
-       ${numbers} SELECT 10000 + i, 'banhista', 10 FROM n`
+      `INSERT INTO booking_roles (booking_id, role, commission_type, commission_value)
+       ${numbers} SELECT 10000 + i, 'banhista', 'fixed', 100 FROM n`
     ),
     db
       .prepare(
@@ -371,11 +524,12 @@ test('relatório funciona com mais de 100 atendimentos', async () => {
 
   const report = await financeOn('2026-07-01');
   assert.equal(report.totals.bookingsCount, 150);
+  assert.equal(report.totals.revenueCents, 150000);
   assert.equal(report.collaborators[0].totalCents, 15000);
   assert.equal((await ok('GET', '/api/admin/bookings')).bookings.length, 100);
 });
 
-test('Táxi Pet usa o motorista e o valor estimado pela rota', async () => {
+test('Táxi Pet paga 100% do valor estimado pela rota ao motorista', async () => {
   const address = 'Rua Teste, 100, Alvorada/RS';
   await db.batch([
     db
@@ -391,7 +545,16 @@ test('Táxi Pet usa o motorista e o valor estimado pela rota', async () => {
   const paulo = await createCollaborator('Paulo', ['motorista']);
   const booking = await createBooking({ id: 7 }, { address });
   assert.equal(booking.quote.estimatedPriceCents, 3300);
+  assert.equal(booking.pricing.hasTaxi, true);
+  assert.equal(booking.pricing.taxiCents, 3300);
+  assert.equal(booking.pricing.catalogTotalCents, 3300);
+  assert.equal(booking.pricing.requiresManualPrice, false);
+
+  const wrong = await assign(booking, 2000, { motorista: [paulo.id] });
+  assert.equal(wrong.status, 400);
+  assert.equal(wrong.code, 'CATALOG_PRICE_MISMATCH');
 
   const saved = await assign(booking, 3300, { motorista: [paulo.id] });
-  assert.deepEqual(amounts(saved.booking), [['motorista', 'Paulo:0']]);
+  assert.ok(saved.ok, saved.error);
+  assert.deepEqual(amounts(saved.booking), [['motorista', 'Paulo:3300']]);
 });

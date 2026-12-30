@@ -503,6 +503,48 @@ function initBookingFlow() {
 
   if (!form) return;
 
+  const tutorInput = document.getElementById('tutor-name');
+  const petInput = document.getElementById('pet-name');
+  let petNameEdited = false;
+  let petGuardTimers = [];
+  const normalizeCopyText = (value) =>
+    String(value || '').trim().toLocaleLowerCase('pt-BR');
+
+  const clearCopiedPetName = () => {
+    if (!tutorInput || !petInput || petNameEdited) return;
+    const tutor = normalizeCopyText(tutorInput.value);
+    const pet = normalizeCopyText(petInput.value);
+    if (tutor && pet && tutor === pet) {
+      petInput.value = '';
+      petInput.classList.remove('is-invalid');
+    }
+  };
+
+  const scheduleCopiedPetCleanup = () => {
+    petGuardTimers.forEach((timer) => clearTimeout(timer));
+    petGuardTimers = [0, 150, 600].map((delay) =>
+      setTimeout(clearCopiedPetName, delay)
+    );
+  };
+
+  if (petInput) {
+    petInput.addEventListener('beforeinput', () => {
+      petNameEdited = true;
+    });
+    petInput.addEventListener('paste', () => {
+      petNameEdited = true;
+    });
+    petInput.addEventListener('input', () => {
+      if (!petNameEdited) scheduleCopiedPetCleanup();
+    });
+  }
+  if (tutorInput) {
+    ['input', 'change', 'blur'].forEach((name) => {
+      tutorInput.addEventListener(name, scheduleCopiedPetCleanup);
+    });
+  }
+  scheduleCopiedPetCleanup();
+
   form.addEventListener('input', (event) => {
     if (event.target && event.target.id !== 'taxi-address' && fallbackLink) {
       fallbackLink.hidden = true;
@@ -519,8 +561,21 @@ function initBookingFlow() {
       return;
     }
 
+    const tutorName = document.getElementById('tutor-name').value.trim();
+    if (
+      petInput &&
+      !petNameEdited &&
+      petInput.value.trim() &&
+      normalizeCopyText(petInput.value) === normalizeCopyText(tutorName)
+    ) {
+      petInput.value = '';
+      petInput.focus();
+      showFeedback('Confira o nome do pet: ele não deve repetir o nome do tutor.', 'error');
+      return;
+    }
+
     const payload = {
-      tutorName: document.getElementById('tutor-name').value.trim(),
+      tutorName,
       petName: document.getElementById('pet-name').value.trim(),
       petType: document.getElementById('pet-type').value,
       serviceId: service.id,

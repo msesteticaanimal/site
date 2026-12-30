@@ -195,6 +195,7 @@ body {
 }
 
 .admin-field > label:not(.admin-checkbox),
+.admin-field > .admin-field-label,
 .admin-fieldset legend {
   font-size: 0.8rem;
   font-weight: 600;
@@ -240,6 +241,13 @@ body {
 .admin-field input::placeholder,
 .admin-field textarea::placeholder {
   color: #8E7F6B;
+}
+
+.admin-field input.is-readonly {
+  border-color: rgba(200, 149, 78, 0.35);
+  background-color: rgba(200, 149, 78, 0.08);
+  color: var(--color-gold-champagne);
+  cursor: default;
 }
 
 .admin-hint {
@@ -290,14 +298,9 @@ body {
 }
 
 .service-role-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr);
+  display: flex;
   align-items: center;
   gap: 8px 12px;
-}
-
-.service-role-row :disabled {
-  opacity: 0.45;
 }
 
 .admin-form-actions {
@@ -600,6 +603,83 @@ body {
 .booking-grid strong {
   font-weight: 600;
   color: var(--color-gold-champagne);
+}
+
+.booking-grid .booking-schedule {
+  grid-column: 1 / -1;
+  padding: 9px 12px;
+  border: 1px solid var(--color-bronze-dark);
+  border-radius: var(--radius-sm);
+  background-color: rgba(200, 149, 78, 0.12);
+  font-size: 0.95rem;
+  color: var(--color-ivory);
+}
+
+.booking-grid .booking-schedule strong {
+  color: var(--color-gold-champagne);
+}
+
+.booking-services,
+.booking-services-breakdown {
+  padding: 10px 12px;
+  border: 1px solid var(--color-bronze-border);
+  border-radius: var(--radius-sm);
+  background-color: rgba(200, 149, 78, 0.05);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: #D9CCB8;
+  overflow-wrap: anywhere;
+}
+
+.booking-services > strong,
+.breakdown-row strong {
+  font-weight: 600;
+  color: var(--color-gold-champagne);
+}
+
+.booking-services ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+
+.booking-services li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 3px 0;
+}
+
+.booking-service-price,
+.breakdown-row strong {
+  white-space: nowrap;
+}
+
+.booking-pricing-total,
+.breakdown-total {
+  margin: 6px 0 0;
+  font-size: 0.78rem;
+  color: var(--color-sand-muted);
+}
+
+.booking-services-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.breakdown-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.assignment-role-amount {
+  margin-bottom: 8px;
+}
+
+.assignment-auto-info {
+  margin: 0 0 8px;
 }
 
 .booking-notes {
@@ -1015,14 +1095,6 @@ body {
 
   .admin-modal {
     padding: 18px;
-  }
-
-  .service-role-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .service-role-row .admin-checkbox {
-    grid-column: 1 / -1;
   }
 
   .schedule-hour-row {

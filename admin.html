@@ -9,8 +9,8 @@
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="img/icons/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="img/icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="css/palette.css" />
-  <link rel="stylesheet" href="css/admin.css" />
+  <link rel="stylesheet" href="css/palette.css?v=20261229-1" />
+  <link rel="stylesheet" href="css/admin.css?v=20261229-1" />
 </head>
 <body class="admin-body">
   <header class="admin-topbar">
@@ -380,34 +380,20 @@
           </div>
 
           <fieldset class="admin-field admin-field-full admin-fieldset">
-            <legend>Quem executa e repasse de cada função *</legend>
+            <legend>Quem executa o serviço *</legend>
             <div class="service-role-row" data-service-role="banhista">
               <label class="admin-checkbox"><input type="checkbox" /><span>Banhista</span></label>
-              <select aria-label="Tipo de repasse do banhista">
-                <option value="percent">Percentual</option>
-                <option value="fixed">Valor fixo</option>
-              </select>
-              <input type="text" inputmode="decimal" aria-label="Repasse do banhista" />
             </div>
             <div class="service-role-row" data-service-role="tosador">
               <label class="admin-checkbox"><input type="checkbox" /><span>Tosador</span></label>
-              <select aria-label="Tipo de repasse do tosador">
-                <option value="percent">Percentual</option>
-                <option value="fixed">Valor fixo</option>
-              </select>
-              <input type="text" inputmode="decimal" aria-label="Repasse do tosador" />
             </div>
             <div class="service-role-row" data-service-role="motorista">
               <label class="admin-checkbox"><input type="checkbox" /><span>Motorista (Táxi Pet)</span></label>
-              <select aria-label="Tipo de repasse do motorista">
-                <option value="percent">Percentual</option>
-                <option value="fixed">Valor fixo</option>
-              </select>
-              <input type="text" inputmode="decimal" aria-label="Repasse do motorista" />
             </div>
             <small class="admin-hint">
-              Marque mais de uma função quando o serviço é dividido, como banho e tosa. O repasse é
-              calculado sobre o valor final do atendimento e não aparece no site.
+              Marque mais de uma função quando o serviço é dividido, como banho e tosa. O Táxi Pet
+              é repassado 100% ao motorista; os valores de banhista e tosador são digitados
+              manualmente em cada solicitação. Essas informações não aparecem no site.
             </small>
           </fieldset>
 
@@ -485,6 +471,11 @@
         <p class="admin-muted" id="booking-assignment-summary"></p>
 
         <div class="admin-field">
+          <span class="admin-field-label">Serviços e valores do catálogo</span>
+          <div class="booking-services-breakdown" id="booking-services-breakdown"></div>
+        </div>
+
+        <div class="admin-field">
           <label for="booking-price">Valor final (R$) *</label>
           <input type="text" id="booking-price" inputmode="decimal" required placeholder="Ex.: 89,90" />
           <small class="admin-hint" id="booking-price-hint"></small>
@@ -492,7 +483,9 @@
 
         <div class="admin-form" id="booking-roles"></div>
         <small class="admin-hint">
-          Com mais de um responsável na mesma função, o repasse dela é dividido em partes iguais.
+          O Táxi Pet é repassado 100% ao motorista. Para banhista e tosador, digite o valor do
+          repasse de cada função; com mais de um responsável na mesma função, o valor é dividido
+          em partes iguais.
         </small>
 
         <p class="assignment-preview" id="booking-assignment-preview" aria-live="polite"></p>
@@ -539,6 +532,6 @@
 
   <div class="admin-toast" id="admin-toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/admin.js"></script>
+  <script src="js/admin.js?v=20261229-1"></script>
 </body>
 </html>
