@@ -10,7 +10,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="img/icons/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="img/icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="css/palette.css?v=20261230-1" />
-  <link rel="stylesheet" href="css/admin.css?v=20261230-2" />
+  <link rel="stylesheet" href="css/admin.css?v=20261230-3" />
 </head>
 <body class="admin-body">
   <header class="admin-topbar">
@@ -306,7 +306,21 @@
               após o cliente confirmar, envie o serviço ao motorista do Táxi Pet quando houver.
             </p>
           </div>
-          <button type="button" class="btn-admin btn-admin-outline" id="refresh-bookings-btn">Atualizar</button>
+          <div class="booking-panel-actions">
+            <div class="booking-filter">
+              <label for="bookings-status-filter">Filtrar por status</label>
+              <select id="bookings-status-filter">
+                <option value="todos">Todos</option>
+                <option value="novo">Novo</option>
+                <option value="aguardando_confirmacao">Aguardando confirmação do cliente</option>
+                <option value="confirmado">Confirmado pelo cliente</option>
+                <option value="em_andamento">Em andamento</option>
+                <option value="concluido">Concluído</option>
+                <option value="cancelado">Cancelado</option>
+              </select>
+            </div>
+            <button type="button" class="btn-admin btn-admin-outline" id="refresh-bookings-btn">Atualizar</button>
+          </div>
         </div>
         <p class="admin-alert admin-alert-error" id="bookings-alert" role="alert" hidden></p>
         <div class="admin-list" id="bookings-list"></div>
@@ -531,6 +545,6 @@
 
   <div class="admin-toast" id="admin-toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/admin.js?v=20261230-2"></script>
+  <script src="js/admin.js?v=20261230-3"></script>
 </body>
 </html>

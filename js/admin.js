@@ -10,6 +10,7 @@ const state = {
   collaborators: [],
   taxiSettings: null,
   bookings: [],
+  bookingStatusFilter: 'todos',
   schedule: null,
   assignment: null,
   finance: null,
@@ -472,6 +473,8 @@ async function handleLogout() {
   state.services = [];
   state.collaborators = [];
   state.bookings = [];
+  state.bookingStatusFilter = 'todos';
+  if (ui.bookingsStatusFilter) ui.bookingsStatusFilter.value = 'todos';
   state.schedule = null;
   state.taxiSettings = null;
   state.assignment = null;
@@ -1450,7 +1453,9 @@ async function loadBookings() {
   ui.bookingsList.replaceChildren(makeEl('p', 'admin-empty', 'Carregando solicitações...'));
 
   try {
-    const data = await api('/api/admin/bookings');
+    const filter = state.bookingStatusFilter || 'todos';
+    const query = filter !== 'todos' ? `?status=${encodeURIComponent(filter)}` : '';
+    const data = await api(`/api/admin/bookings${query}`);
     state.bookings = Array.isArray(data.bookings) ? data.bookings : [];
     renderBookings();
   } catch (error) {
@@ -1706,13 +1711,19 @@ function createBookingItem(booking) {
 
 function renderBookings() {
   ui.bookingsList.replaceChildren();
-  if (!state.bookings.length) {
-    ui.bookingsList.appendChild(
-      makeEl('p', 'admin-empty', 'Nenhuma solicitação recebida ainda.')
-    );
+  const filter = state.bookingStatusFilter || 'todos';
+  const visible = state.bookings.filter(
+    (booking) => filter === 'todos' || booking.status === filter
+  );
+  if (!visible.length) {
+    const message =
+      filter !== 'todos'
+        ? 'Nenhuma solicitação com este status.'
+        : 'Nenhuma solicitação recebida ainda.';
+    ui.bookingsList.appendChild(makeEl('p', 'admin-empty', message));
     return;
   }
-  state.bookings.forEach((booking) => ui.bookingsList.appendChild(createBookingItem(booking)));
+  visible.forEach((booking) => ui.bookingsList.appendChild(createBookingItem(booking)));
 }
 
 function updateBooking(updated) {
@@ -2299,6 +2310,7 @@ function cacheUiElements() {
   ui.bookingsAlert = document.getElementById('bookings-alert');
   ui.bookingsList = document.getElementById('bookings-list');
   ui.refreshBookingsBtn = document.getElementById('refresh-bookings-btn');
+  ui.bookingsStatusFilter = document.getElementById('bookings-status-filter');
 
   ui.scheduleAlert = document.getElementById('schedule-alert');
   ui.scheduleForm = document.getElementById('schedule-form');
@@ -2392,6 +2404,10 @@ function bindEvents() {
   ui.taxiSettingsForm.addEventListener('submit', handleTaxiSettingsSubmit);
   ui.taxiAddTier.addEventListener('click', addTaxiTier);
   ui.refreshBookingsBtn.addEventListener('click', loadBookings);
+  ui.bookingsStatusFilter.addEventListener('change', () => {
+    state.bookingStatusFilter = ui.bookingsStatusFilter.value || 'todos';
+    loadBookings();
+  });
   ui.scheduleForm.addEventListener('submit', handleScheduleSubmit);
   ui.blockedForm.addEventListener('submit', handleBlockedSubmit);
 

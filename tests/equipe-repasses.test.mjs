@@ -584,6 +584,20 @@ test('relatório funciona com mais de 100 atendimentos', async () => {
   assert.equal((await ok('GET', '/api/admin/bookings')).bookings.length, 100);
 });
 
+test('painel filtra solicitações por status', async () => {
+  const all = await ok('GET', '/api/admin/bookings');
+  const novos = await ok('GET', '/api/admin/bookings?status=novo');
+  const concluidos = await ok('GET', '/api/admin/bookings?status=concluido');
+  assert.ok(all.bookings.length > 0);
+  assert.ok(novos.bookings.some((item) => item.status === 'novo'));
+  assert.ok(novos.bookings.every((item) => item.status === 'novo'));
+  assert.ok(concluidos.bookings.some((item) => item.status === 'concluido'));
+  assert.ok(concluidos.bookings.every((item) => item.status === 'concluido'));
+
+  const invalid = await call('GET', '/api/admin/bookings?status=invalido');
+  assert.equal(invalid.status, 400);
+});
+
 test('solicitação aguardando confirmação gera mensagem ao cliente e não envia ao motorista sem táxi', async () => {
   const bruna = await createCollaborator('Bruna Mensagem', ['banhista']);
   const service = await createService('Mensagem', ['banhista'], 'R$ 80,00');
@@ -593,6 +607,9 @@ test('solicitação aguardando confirmação gera mensagem ao cliente e não env
   const awaiting = await setStatus(booking, 'aguardando_confirmacao');
   assert.ok(awaiting.ok, awaiting.error);
   assert.equal(awaiting.booking.status, 'aguardando_confirmacao');
+  const awaitingFilter = await ok('GET', '/api/admin/bookings?status=aguardando_confirmacao');
+  assert.ok(awaitingFilter.bookings.some((item) => item.id === booking.id));
+  assert.ok(awaitingFilter.bookings.every((item) => item.status === 'aguardando_confirmacao'));
   assert.match(awaiting.booking.clientConfirmationMessage, /Mensagem/);
   assert.match(awaiting.booking.clientConfirmationMessage, /confirme o serviço/i);
   assert.match(awaiting.booking.clientConfirmationMessage, /80,00/);

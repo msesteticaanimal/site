@@ -100,6 +100,9 @@ Antes de publicar, rode `npm run check` e `npm test`.
   o serviço (é necessário ter o valor final e o motorista definidos em “Definir responsáveis e
   valor”).
 - Solicitações em `aguardando_confirmacao` e `confirmado` continuam ocupando a vaga na agenda.
+- A aba **Solicitações** possui filtro por status (Todos, Novo, Aguardando confirmação do cliente,
+  Confirmado pelo cliente, Em andamento, Concluído e Cancelado). A API aceita o mesmo filtro via
+  `GET /api/admin/bookings?status=novo|concluido|...`.
 
 ### Proteção anti-bot
 

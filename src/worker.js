@@ -3331,9 +3331,23 @@ async function handleAdminBookings(request, env, url) {
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
   if (path === '/api/admin/bookings' && method === 'GET') {
-    const rows = await env.DB.prepare(
-      `${BOOKING_SELECT} ORDER BY b.created_at DESC, b.id DESC LIMIT 100`
-    ).all();
+    const requestedStatus = String(url.searchParams.get('status') || '').trim();
+    const statusFilter = requestedStatus && requestedStatus !== 'todos' ? requestedStatus : '';
+    if (statusFilter && !BOOKING_STATUSES.includes(statusFilter)) {
+      throw new HttpError(400, 'Status inválido.');
+    }
+    const rows = statusFilter
+      ? await env.DB.prepare(
+          `${BOOKING_SELECT}
+            WHERE b.status = ?
+            ORDER BY b.created_at DESC, b.id DESC
+            LIMIT 100`
+        )
+          .bind(statusFilter)
+          .all()
+      : await env.DB.prepare(
+          `${BOOKING_SELECT} ORDER BY b.created_at DESC, b.id DESC LIMIT 100`
+        ).all();
     return json({ ok: true, bookings: await rowsToBookings(env, rows.results) });
   }
 
