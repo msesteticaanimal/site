@@ -92,9 +92,23 @@ Antes de publicar, rode `npm run check` e `npm test`.
   Banho e Tosa Verão R$ 119,99 e Banho e Tosa Meia Estação R$ 139,90.
 - Cada solicitação nasce com status `novo` e ocupa uma vaga no horário. Cancelamentos liberam a
   vaga; atendimentos `concluido` continuam ocupando. A capacidade padrão é de 2 pets por horário.
-- O telefone brasileiro é normalizado (DDI + DDD + número) e identifica o cadastro: ao informar
-  o telefone, a página consulta `/api/agenda/client` e preenche automaticamente o nome, endereço
-  e os pets já cadastrados, permitindo escolher o pet ou cadastrar um novo.
+- O telefone brasileiro é normalizado (DDI + DDD + número) e identifica o cadastro. A consulta
+  `/api/agenda/client` exige prova de trabalho (PoW), é limitada por IP e por telefone e retorna
+  os dados mascarados. Para visualizar e preencher automaticamente nome, endereço e pets, o
+  cliente confirma a posse do telefone com um código OTP de 6 dígitos enviado por WhatsApp ou
+  SMS (`/api/agenda/phone-otp/request` e `/api/agenda/phone-otp/verify`).
+- Sem OTP válido, um cadastro existente não é sobrescrito: apenas campos vazios do tutor podem
+  ser preenchidos e os dados dos pets ficam intactos. A atualização completa do cadastro só
+  ocorre com o token de verificação emitido após o OTP (válido por 30 minutos).
+- O envio de OTP é configurado por secrets/variáveis do Worker (nunca no repositório):
+  - **WhatsApp Cloud API (Meta):** `WHATSAPP_ACCESS_TOKEN` e `WHATSAPP_PHONE_NUMBER_ID`;
+  - **Twilio SMS/WhatsApp:** `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` e
+    `TWILIO_FROM_NUMBER` (use prefixo `whatsapp:` para WhatsApp) ou
+    `TWILIO_MESSAGING_SERVICE_SID`;
+  - **Webhook genérico:** `OTP_WEBHOOK_URL`, opcional `OTP_WEBHOOK_TOKEN` e `OTP_CHANNEL`
+    (`whatsapp` ou `sms`).
+  Sem provedor configurado, o código não é exibido e a solicitação de OTP retorna indisponível;
+  o cadastro existente permanece protegido e o cliente pode continuar o agendamento manualmente.
 - A aba **Agenda** do painel configura duração dos horários, antecedência mínima/máxima,
   horário de funcionamento e pausa por dia da semana, capacidade por horário e datas bloqueadas.
   Padrão inicial: segunda a sábado, 09:00–19:00, pausa 12:00–13:00, horários de 60 minutos,
@@ -130,8 +144,10 @@ Antes de publicar, rode `npm run check` e `npm test`.
 - Honeypot invisível (`website`), origem same-origin e prova de trabalho (PoW) SHA-256 de uso
   único com validade de 10 minutos, emitida por `POST /api/agenda/challenge`.
 - Limites de tentativas no D1: 12 agendamentos por IP a cada 15 minutos, 6 por telefone a cada
-  hora, 30 consultas de telefone e 30 cotações de Táxi Pet por IP a cada 15 minutos, 120 desafios
-  por IP a cada 10 minutos.
+  hora, 30 consultas de telefone por IP e 10 por telefone a cada 15 minutos, 10 solicitações de
+  OTP por IP e 3 por telefone a cada 15 minutos, 30 verificações de OTP por IP e 10 por telefone
+  a cada 15 minutos, 30 cotações de Táxi Pet por IP a cada 15 minutos e 120 desafios por IP a
+  cada 10 minutos.
 - Cloudflare Turnstile é opcional: para ativar, configure os secrets/variáveis
   `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY` no Worker. Sem ambos definidos, a verificação
   não é exibida e a proteção padrão (honeypot + PoW + limites) continua ativa. Não grave essas

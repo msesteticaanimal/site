@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/img/icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="/css/palette.css?v=20261230-1" />
   <link rel="stylesheet" href="/css/styles.css?v=20261230-3" />
-  <link rel="stylesheet" href="/css/agenda.css?v=20261230-1" />
+  <link rel="stylesheet" href="/css/agenda.css?v=20261230-2" />
 </head>
 <body class="agenda-page">
   <header class="site-header">
@@ -74,7 +74,7 @@
                   required
                 />
                 <p class="agenda-hint" id="phone-status" aria-live="polite">
-                  Informe com DDD. Usamos o telefone para localizar seu cadastro.
+                  Informe com DDD. Usamos o telefone para localizar seu cadastro com segurança.
                 </p>
               </div>
 
@@ -89,6 +89,32 @@
                   maxlength="120"
                   required
                 />
+              </div>
+
+              <div class="agenda-field full phone-otp-field" id="phone-otp-field" hidden>
+                <p class="agenda-hint" id="phone-otp-message" aria-live="polite"></p>
+                <div class="agenda-otp-actions">
+                  <button type="button" class="btn btn-outline-gold btn-sm" id="phone-otp-request-btn">
+                    Enviar código de verificação
+                  </button>
+                </div>
+                <div class="agenda-otp-verify" id="phone-otp-verify" hidden>
+                  <label for="phone-otp-code">Código recebido por WhatsApp/SMS</label>
+                  <div class="agenda-otp-row">
+                    <input
+                      type="text"
+                      id="phone-otp-code"
+                      inputmode="numeric"
+                      autocomplete="one-time-code"
+                      maxlength="6"
+                      placeholder="000000"
+                    />
+                    <button type="button" class="btn btn-gold btn-sm" id="phone-otp-verify-btn">
+                      Confirmar código
+                    </button>
+                  </div>
+                  <p class="agenda-hint" id="phone-otp-status" aria-live="polite"></p>
+                </div>
               </div>
 
               <div class="agenda-field full taxi-field" id="taxi-field" hidden>
@@ -361,6 +387,6 @@
   </footer>
 
   <script src="/js/pow.js?v=20261230-1"></script>
-  <script src="/js/agenda.js?v=20261230-1"></script>
+  <script src="/js/agenda.js?v=20261230-2"></script>
 </body>
 </html>

@@ -50,6 +50,11 @@ const AGENDA_DEFAULTS = {
   powDifficulty: 4,
 };
 const AGENDA_CHALLENGE_TTL_MS = 10 * 60 * 1000;
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const PHONE_VERIFICATION_TTL_MS = 30 * 60 * 1000;
+const OTP_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 
 // O Brasil não adota horário de verão desde 2019: Brasília fica fixa em UTC-3.
@@ -971,6 +976,162 @@ async function verifyTurnstile(env, request, token) {
 }
 
 /* --------------------------------------------------------------------------
+   Verificação de posse do telefone (OTP)
+   -------------------------------------------------------------------------- */
+
+function maskPhoneForPublic(phone) {
+  const local = phone.normalized.slice(2);
+  return `(${local.slice(0, 2)}) *****-**${local.slice(-2)}`;
+}
+
+function maskNameForPublic(name) {
+  return String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => (part.length > 1 ? `${part[0]}***` : '*'))
+    .join(' ');
+}
+
+function maskAddressForPublic(address) {
+  return String(address || '').trim()
+    ? 'Endereço cadastrado — confirme o telefone para visualizar'
+    : '';
+}
+
+async function loadClientPets(env, clientId) {
+  const pets = await env.DB.prepare(
+    `SELECT id, name, species, size, breed, notes
+       FROM pets
+      WHERE client_id = ?
+      ORDER BY updated_at DESC, id DESC
+      LIMIT 12`
+  )
+    .bind(clientId)
+    .all();
+
+  return (pets.results || []).map((pet) => ({
+    id: pet.id,
+    name: pet.name,
+    species: pet.species,
+    size: pet.size,
+    breed: pet.breed || '',
+    notes: pet.notes || '',
+  }));
+}
+
+async function sendPhoneOtp(env, phone, code) {
+  const message = `MS Estética Animal: seu código de verificação é ${code}. Válido por 10 minutos. Não compartilhe este código.`;
+
+  if (env.WHATSAPP_ACCESS_TOKEN && env.WHATSAPP_PHONE_NUMBER_ID) {
+    await fetchJsonWithTimeout(
+      `https://graph.facebook.com/v20.0/${encodeURIComponent(env.WHATSAPP_PHONE_NUMBER_ID)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: phone.normalized,
+          type: 'text',
+          text: { preview_url: false, body: message },
+        }),
+      }
+    );
+    return 'whatsapp';
+  }
+
+  if (
+    env.TWILIO_ACCOUNT_SID &&
+    env.TWILIO_AUTH_TOKEN &&
+    (env.TWILIO_FROM_NUMBER || env.TWILIO_MESSAGING_SERVICE_SID)
+  ) {
+    const form = new URLSearchParams({
+      To: `+${phone.normalized}`,
+      Body: message,
+    });
+    if (env.TWILIO_FROM_NUMBER) form.set('From', env.TWILIO_FROM_NUMBER);
+    if (env.TWILIO_MESSAGING_SERVICE_SID) {
+      form.set('MessagingServiceSid', env.TWILIO_MESSAGING_SERVICE_SID);
+    }
+    const credentials = bytesToBase64(
+      new TextEncoder().encode(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`)
+    );
+    await fetchJsonWithTimeout(
+      `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(env.TWILIO_ACCOUNT_SID)}/Messages.json`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${credentials}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+        },
+        body: form.toString(),
+      }
+    );
+    return String(env.TWILIO_FROM_NUMBER || '').startsWith('whatsapp:') ? 'whatsapp' : 'sms';
+  }
+
+  if (env.OTP_WEBHOOK_URL) {
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+    if (env.OTP_WEBHOOK_TOKEN) headers.Authorization = `Bearer ${env.OTP_WEBHOOK_TOKEN}`;
+    const channel = String(env.OTP_CHANNEL || 'whatsapp').toLowerCase() === 'sms' ? 'sms' : 'whatsapp';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const response = await fetch(env.OTP_WEBHOOK_URL, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          phone: `+${phone.normalized}`,
+          phoneNormalized: phone.normalized,
+          code,
+          message,
+          channel,
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    } finally {
+      clearTimeout(timer);
+    }
+    return channel;
+  }
+
+  throw new HttpError(
+    503,
+    'A verificação por código está indisponível no momento. Você pode continuar preenchendo os dados manualmente; o cadastro existente não será alterado.',
+    'OTP_UNAVAILABLE'
+  );
+}
+
+async function validatePhoneVerificationToken(env, phoneNormalized, rawToken) {
+  const token = String(rawToken || '').trim();
+  if (!token || token.length < 20 || token.length > 200) return false;
+  const tokenHash = await sha256Hex(token);
+  const row = await env.DB.prepare(
+    'SELECT phone_normalized, expires_at FROM phone_verifications WHERE token_hash = ?'
+  )
+    .bind(tokenHash)
+    .first();
+  if (!row || row.phone_normalized !== phoneNormalized) return false;
+  if (row.expires_at <= Date.now()) {
+    await env.DB.prepare('DELETE FROM phone_verifications WHERE token_hash = ?')
+      .bind(tokenHash)
+      .run();
+    return false;
+  }
+  return true;
+}
+
+/* --------------------------------------------------------------------------
    Serviços (serialização)
    -------------------------------------------------------------------------- */
 
@@ -1843,14 +2004,27 @@ async function handleAgendaAvailability(env, url) {
 }
 
 async function handleAgendaClientLookup(request, env, url) {
+  assertSameOrigin(request, url);
   await enforceRateLimit(
     env,
-    `agenda:lookup:${clientIp(request)}`,
+    `agenda:lookup:ip:${clientIp(request)}`,
     30,
-    15 * 60 * 1000,
+    OTP_RATE_LIMIT_WINDOW_MS,
     'Muitas consultas de telefone. Aguarde alguns minutos e tente novamente.'
   );
   const phone = parsePhone(url.searchParams.get('phone') || '', 'Telefone', { required: true });
+  await enforceRateLimit(
+    env,
+    `agenda:lookup:phone:${phone.normalized}`,
+    10,
+    OTP_RATE_LIMIT_WINDOW_MS,
+    'Muitas consultas para este telefone. Aguarde alguns minutos e tente novamente.'
+  );
+  await verifyAgendaChallenge(
+    env,
+    url.searchParams.get('challengeId'),
+    url.searchParams.get('challengeAnswer')
+  );
 
   const client = await env.DB.prepare(
     'SELECT id, name, address, phone_display FROM clients WHERE phone_normalized = ?'
@@ -1859,32 +2033,234 @@ async function handleAgendaClientLookup(request, env, url) {
     .first();
 
   if (!client) {
-    return json({ ok: true, found: false, phone: phone.display, client: null, pets: [] });
+    return json({
+      ok: true,
+      found: false,
+      verified: false,
+      phone: maskPhoneForPublic(phone),
+      client: null,
+      pets: [],
+    });
   }
 
-  const pets = await env.DB.prepare(
-    `SELECT id, name, species, size, breed, notes
-       FROM pets
-      WHERE client_id = ?
-      ORDER BY updated_at DESC, id DESC
-      LIMIT 12`
-  )
-    .bind(client.id)
-    .all();
+  const verified = await validatePhoneVerificationToken(
+    env,
+    phone.normalized,
+    url.searchParams.get('verificationToken') || ''
+  );
+  if (!verified) {
+    return json({
+      ok: true,
+      found: true,
+      verified: false,
+      requiresVerification: true,
+      phone: maskPhoneForPublic(phone),
+      client: {
+        name: maskNameForPublic(client.name),
+        address: maskAddressForPublic(client.address),
+      },
+      pets: [],
+    });
+  }
 
   return json({
     ok: true,
     found: true,
+    verified: true,
+    requiresVerification: false,
     phone: client.phone_display || phone.display,
     client: { name: client.name || '', address: client.address || '' },
-    pets: (pets.results || []).map((pet) => ({
-      id: pet.id,
-      name: pet.name,
-      species: pet.species,
-      size: pet.size,
-      breed: pet.breed || '',
-      notes: pet.notes || '',
-    })),
+    pets: await loadClientPets(env, client.id),
+  });
+}
+
+async function handlePhoneOtpRequest(request, env, url) {
+  assertSameOrigin(request, url);
+  const ip = clientIp(request);
+  await enforceRateLimit(
+    env,
+    `agenda:otp:ip:${ip}`,
+    10,
+    OTP_RATE_LIMIT_WINDOW_MS,
+    'Muitas solicitações de código. Aguarde alguns minutos e tente novamente.'
+  );
+  const body = await readJsonBody(request);
+  const phone = parsePhone(body.phone, 'Telefone', { required: true });
+  await enforceRateLimit(
+    env,
+    `agenda:otp:phone:${phone.normalized}`,
+    3,
+    OTP_RATE_LIMIT_WINDOW_MS,
+    'Muitos códigos solicitados para este telefone. Aguarde alguns minutos e tente novamente.'
+  );
+  await validateAntiBotSubmission(request, env, body);
+
+  const client = await env.DB.prepare('SELECT id FROM clients WHERE phone_normalized = ?')
+    .bind(phone.normalized)
+    .first();
+  if (!client) {
+    throw new HttpError(404, 'Cadastro não encontrado para este telefone.', 'CLIENT_NOT_FOUND');
+  }
+
+  const now = Date.now();
+  const latest = await env.DB.prepare(
+    'SELECT created_at FROM phone_otp_codes WHERE phone_normalized = ? ORDER BY id DESC LIMIT 1'
+  )
+    .bind(phone.normalized)
+    .first();
+  if (latest) {
+    const createdMs = Date.parse(latest.created_at);
+    const elapsed = now - createdMs;
+    if (Number.isFinite(createdMs) && elapsed >= 0 && elapsed < OTP_RESEND_COOLDOWN_MS) {
+      const error = new HttpError(
+        429,
+        'Aguarde alguns segundos para solicitar um novo código.',
+        'OTP_COOLDOWN'
+      );
+      error.retryAfterSeconds = Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsed) / 1000);
+      throw error;
+    }
+  }
+
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+  const salt = randomBase64(16);
+  const codeHash = await hashPassword(code, salt, PBKDF2_ITERATIONS);
+  const expiresAt = now + OTP_TTL_MS;
+  const createdAt = nowIso();
+
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM phone_otp_codes WHERE expires_at <= ?').bind(now),
+    env.DB.prepare('DELETE FROM phone_verifications WHERE expires_at <= ?').bind(now),
+    env.DB.prepare(
+      'UPDATE phone_otp_codes SET consumed_at = ? WHERE phone_normalized = ? AND consumed_at IS NULL'
+    ).bind(now, phone.normalized),
+  ]);
+
+  const inserted = await env.DB.prepare(
+    `INSERT INTO phone_otp_codes
+       (phone_normalized, code_hash, code_salt, expires_at, attempts, created_at)
+     VALUES (?, ?, ?, ?, 0, ?)`
+  )
+    .bind(phone.normalized, codeHash, salt, expiresAt, createdAt)
+    .run();
+  const otpId = Number(inserted.meta && inserted.meta.last_row_id);
+
+  let channel;
+  try {
+    channel = await sendPhoneOtp(env, phone, code);
+  } catch (error) {
+    if (Number.isInteger(otpId) && otpId > 0) {
+      await env.DB.prepare('DELETE FROM phone_otp_codes WHERE id = ?').bind(otpId).run();
+    }
+    if (error instanceof HttpError) throw error;
+    console.error('Falha ao enviar código OTP:', error);
+    throw new HttpError(
+      502,
+      'Não foi possível enviar o código agora. Tente novamente ou continue preenchendo os dados manualmente.',
+      'OTP_SEND_FAILED'
+    );
+  }
+
+  return json({
+    ok: true,
+    sent: true,
+    channel,
+    phone: maskPhoneForPublic(phone),
+    expiresInSeconds: Math.round(OTP_TTL_MS / 1000),
+    resendInSeconds: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
+  });
+}
+
+async function handlePhoneOtpVerify(request, env, url) {
+  assertSameOrigin(request, url);
+  const body = await readJsonBody(request);
+  const phone = parsePhone(body.phone, 'Telefone', { required: true });
+  const code = String(body.code ?? '').replace(/\D/g, '');
+  const ip = clientIp(request);
+  await enforceRateLimit(
+    env,
+    `agenda:otp-verify:ip:${ip}`,
+    30,
+    OTP_RATE_LIMIT_WINDOW_MS,
+    'Muitas tentativas de código. Aguarde alguns minutos e tente novamente.'
+  );
+  await enforceRateLimit(
+    env,
+    `agenda:otp-verify:phone:${phone.normalized}`,
+    10,
+    OTP_RATE_LIMIT_WINDOW_MS,
+    'Muitas tentativas de código para este telefone. Aguarde alguns minutos e tente novamente.'
+  );
+  if (!/^\d{6}$/.test(code)) {
+    throw new HttpError(400, 'Informe o código de 6 dígitos.', 'OTP_INVALID');
+  }
+
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    `SELECT id, code_hash, code_salt, expires_at, attempts
+       FROM phone_otp_codes
+      WHERE phone_normalized = ? AND consumed_at IS NULL
+      ORDER BY id DESC
+      LIMIT 1`
+  )
+    .bind(phone.normalized)
+    .first();
+  if (!row || row.expires_at <= now || row.attempts >= OTP_MAX_ATTEMPTS) {
+    throw new HttpError(
+      400,
+      'Código expirado ou inválido. Solicite um novo código.',
+      'OTP_EXPIRED'
+    );
+  }
+
+  const hash = await hashPassword(code, row.code_salt, PBKDF2_ITERATIONS);
+  if (!safeEqual(hash, row.code_hash)) {
+    const attempts = row.attempts + 1;
+    if (attempts >= OTP_MAX_ATTEMPTS) {
+      await env.DB.prepare(
+        'UPDATE phone_otp_codes SET attempts = ?, consumed_at = ? WHERE id = ?'
+      )
+        .bind(attempts, now, row.id)
+        .run();
+    } else {
+      await env.DB.prepare('UPDATE phone_otp_codes SET attempts = ? WHERE id = ?')
+        .bind(attempts, row.id)
+        .run();
+    }
+    throw new HttpError(400, 'Código inválido.', 'OTP_INVALID');
+  }
+
+  const client = await env.DB.prepare(
+    'SELECT id, name, address, phone_display FROM clients WHERE phone_normalized = ?'
+  )
+    .bind(phone.normalized)
+    .first();
+  if (!client) {
+    throw new HttpError(404, 'Cadastro não encontrado para este telefone.', 'CLIENT_NOT_FOUND');
+  }
+
+  const token = randomBase64Url(32);
+  const tokenHash = await sha256Hex(token);
+  const tokenExpiresAt = now + PHONE_VERIFICATION_TTL_MS;
+  await env.DB.batch([
+    env.DB.prepare(
+      'UPDATE phone_otp_codes SET consumed_at = ? WHERE phone_normalized = ? AND consumed_at IS NULL'
+    ).bind(now, phone.normalized),
+    env.DB.prepare('DELETE FROM phone_verifications WHERE expires_at <= ?').bind(now),
+    env.DB.prepare(
+      `INSERT INTO phone_verifications (token_hash, phone_normalized, expires_at, created_at)
+       VALUES (?, ?, ?, ?)`
+    ).bind(tokenHash, phone.normalized, tokenExpiresAt, nowIso()),
+  ]);
+
+  return json({
+    ok: true,
+    verified: true,
+    phone: client.phone_display || phone.display,
+    client: { name: client.name || '', address: client.address || '' },
+    pets: await loadClientPets(env, client.id),
+    verificationToken: token,
+    expiresInSeconds: Math.round(PHONE_VERIFICATION_TTL_MS / 1000),
   });
 }
 
@@ -2082,6 +2458,11 @@ async function handleCreateAgendaBooking(request, env, url) {
 
   const tutorName = cleanText(body.tutorName, 'Seu nome', { required: true, min: 2, max: 120 });
   const phone = parsePhone(body.phone, 'Telefone', { required: true });
+  const phoneVerified = await validatePhoneVerificationToken(
+    env,
+    phone.normalized,
+    body.verificationToken
+  );
   const petName = cleanText(body.petName, 'Nome do pet', { required: true, min: 1, max: 80 });
   const species = cleanText(body.species, 'Espécie', { required: true, max: 10 }).toLowerCase();
   if (!SPECIES_LABELS[species]) {
@@ -2254,42 +2635,60 @@ async function handleCreateAgendaBooking(request, env, url) {
   }
 
   try {
-    await env.DB.prepare(
-      `INSERT INTO clients (phone_normalized, phone_display, name, address, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(phone_normalized) DO UPDATE SET
-         phone_display = excluded.phone_display,
-         name = excluded.name,
-         address = CASE WHEN excluded.address != '' THEN excluded.address ELSE clients.address END,
-         updated_at = excluded.updated_at`
+    const existingClient = await env.DB.prepare(
+      'SELECT id FROM clients WHERE phone_normalized = ?'
     )
+      .bind(phone.normalized)
+      .first();
+    const clientExisted = Boolean(existingClient);
+
+    const clientUpsert = phoneVerified
+      ? `INSERT INTO clients (phone_normalized, phone_display, name, address, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(phone_normalized) DO UPDATE SET
+           phone_display = excluded.phone_display,
+           name = excluded.name,
+           address = CASE WHEN excluded.address != '' THEN excluded.address ELSE clients.address END,
+           updated_at = excluded.updated_at`
+      : `INSERT INTO clients (phone_normalized, phone_display, name, address, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(phone_normalized) DO UPDATE SET
+           phone_display = excluded.phone_display,
+           name = CASE WHEN TRIM(clients.name) = '' THEN excluded.name ELSE clients.name END,
+           address = CASE WHEN TRIM(clients.address) = '' THEN excluded.address ELSE clients.address END,
+           updated_at = excluded.updated_at`;
+    await env.DB.prepare(clientUpsert)
       .bind(phone.normalized, phone.display, tutorName, address, now, now)
       .run();
 
-    const client = await env.DB.prepare('SELECT id FROM clients WHERE phone_normalized = ?')
-      .bind(phone.normalized)
-      .first();
-    if (client) {
-      const existingPet = await env.DB.prepare(
-        'SELECT id FROM pets WHERE client_id = ? AND name = ? COLLATE NOCASE ORDER BY id DESC LIMIT 1'
-      )
-        .bind(client.id, petName)
+    // Sem OTP válido, um cadastro já existente não pode ser sobrescrito:
+    // apenas campos vazios são preenchidos e os pets existentes ficam intactos.
+    if (phoneVerified || !clientExisted) {
+      const client = await env.DB.prepare('SELECT id FROM clients WHERE phone_normalized = ?')
+        .bind(phone.normalized)
         .first();
-      if (existingPet) {
-        await env.DB.prepare(
-          `UPDATE pets
-              SET name = ?, species = ?, size = ?, breed = ?, notes = ?, updated_at = ?
-            WHERE id = ?`
+      if (client) {
+        const existingPet = await env.DB.prepare(
+          'SELECT id FROM pets WHERE client_id = ? AND name = ? COLLATE NOCASE ORDER BY id DESC LIMIT 1'
         )
-          .bind(petName, species, size, petBreed, notes, now, existingPet.id)
-          .run();
-      } else {
-        await env.DB.prepare(
-          `INSERT INTO pets (client_id, name, species, size, breed, notes, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-          .bind(client.id, petName, species, size, petBreed, notes, now, now)
-          .run();
+          .bind(client.id, petName)
+          .first();
+        if (existingPet) {
+          await env.DB.prepare(
+            `UPDATE pets
+                SET name = ?, species = ?, size = ?, breed = ?, notes = ?, updated_at = ?
+              WHERE id = ?`
+          )
+            .bind(petName, species, size, petBreed, notes, now, existingPet.id)
+            .run();
+        } else {
+          await env.DB.prepare(
+            `INSERT INTO pets (client_id, name, species, size, breed, notes, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+            .bind(client.id, petName, species, size, petBreed, notes, now, now)
+            .run();
+        }
       }
     }
   } catch (error) {
@@ -3545,6 +3944,12 @@ async function handleApi(request, env, url) {
     }
     if (path === '/api/agenda/client' && method === 'GET') {
       return await handleAgendaClientLookup(request, env, url);
+    }
+    if (path === '/api/agenda/phone-otp/request' && method === 'POST') {
+      return await handlePhoneOtpRequest(request, env, url);
+    }
+    if (path === '/api/agenda/phone-otp/verify' && method === 'POST') {
+      return await handlePhoneOtpVerify(request, env, url);
     }
     if (path === '/api/agenda/challenge' && method === 'POST') {
       return await handleAgendaChallenge(request, env, url);

@@ -36,8 +36,13 @@
     slots: [],
     dayRequestId: 0,
     lookupDigits: '',
+    lookupFound: false,
     lookupTimer: null,
     lookupRequestId: 0,
+    phoneVerificationToken: '',
+    verifiedPhoneDigits: '',
+    otpCooldownTimer: null,
+    otpCooldownUntil: 0,
     autoName: '',
     autoAddress: '',
     petNameEdited: false,
@@ -193,6 +198,88 @@
     el.className = `agenda-hint${type ? ` is-${type}` : ''}`;
   }
 
+  function setPhoneOtpStatus(message, type = '') {
+    const el = $('phone-otp-status');
+    if (!el) return;
+    el.textContent = message || '';
+    el.className = `agenda-hint${type ? ` is-${type}` : ''}`;
+  }
+
+  function hidePhoneOtpField() {
+    const field = $('phone-otp-field');
+    if (!field) return;
+    field.hidden = true;
+    const verify = $('phone-otp-verify');
+    if (verify) verify.hidden = true;
+    const code = $('phone-otp-code');
+    if (code) code.value = '';
+    setPhoneOtpStatus('');
+    clearTimeout(state.otpCooldownTimer);
+    state.otpCooldownTimer = null;
+    state.otpCooldownUntil = 0;
+    const button = $('phone-otp-request-btn');
+    if (button) {
+      button.disabled = false;
+      button.textContent = 'Enviar código de verificação';
+    }
+  }
+
+  function resetPhoneVerification() {
+    state.phoneVerificationToken = '';
+    state.verifiedPhoneDigits = '';
+    hidePhoneOtpField();
+  }
+
+  function showPhoneOtpField(data) {
+    const field = $('phone-otp-field');
+    if (!field) return;
+    const verify = $('phone-otp-verify');
+    if (verify) verify.hidden = true;
+    const message = $('phone-otp-message');
+    if (message) {
+      const label = data.client && data.client.name ? data.client.name : 'este telefone';
+      message.textContent = `Cadastro localizado para ${label} (${data.phone}). Para preencher automaticamente, confirme que o telefone é seu: enviaremos um código por WhatsApp/SMS.`;
+    }
+    const button = $('phone-otp-request-btn');
+    if (button) {
+      button.disabled = false;
+      button.textContent = 'Enviar código de verificação';
+    }
+    setPhoneOtpStatus('');
+    field.hidden = false;
+  }
+
+  async function getSecurityProof() {
+    if (!window.MSSecurity) {
+      throw new Error('Não foi possível validar a segurança do envio. Recarregue a página.');
+    }
+    return window.MSSecurity.getProof();
+  }
+
+  function startOtpCooldown(seconds) {
+    clearTimeout(state.otpCooldownTimer);
+    const button = $('phone-otp-request-btn');
+    if (!button) return;
+    const total = Math.max(1, Number(seconds) || 60);
+    state.otpCooldownUntil = Date.now() + total * 1000;
+    const tick = () => {
+      const remaining = Math.ceil((state.otpCooldownUntil - Date.now()) / 1000);
+      if (remaining > 0) {
+        button.disabled = true;
+        button.textContent = `Reenviar código em ${remaining}s`;
+        state.otpCooldownTimer = setTimeout(tick, 1000);
+      } else {
+        state.otpCooldownTimer = null;
+        state.otpCooldownUntil = 0;
+        if (!$('phone-otp-field').hidden) {
+          button.disabled = false;
+          button.textContent = 'Reenviar código';
+        }
+      }
+    };
+    tick();
+  }
+
   function clearInvalid(element) {
     if (element && element.classList) element.classList.remove('is-invalid');
   }
@@ -341,17 +428,42 @@
     if (!isValidPhoneDigits(digits)) return;
     if (!force && digits === state.lookupDigits) return;
     const requestId = ++state.lookupRequestId;
-    setPhoneStatus('Buscando seu cadastro...');
+    setPhoneStatus('Verificando segurança e buscando seu cadastro...');
     try {
-      const data = await apiGet(`/api/agenda/client?phone=${encodeURIComponent(digits)}`);
+      const proof = await getSecurityProof();
+      if (requestId !== state.lookupRequestId) return;
+      const params = new URLSearchParams({
+        phone: digits,
+        challengeId: proof.challengeId,
+        challengeAnswer: proof.challengeAnswer,
+      });
+      if (state.verifiedPhoneDigits === digits && state.phoneVerificationToken) {
+        params.set('verificationToken', state.phoneVerificationToken);
+      }
+      const data = await apiGet(`/api/agenda/client?${params.toString()}`);
       if (requestId !== state.lookupRequestId) return;
       state.lookupDigits = digits;
       if (data.found) {
-        fillTutorFromClient(data.client);
-        renderRegisteredPets(data.pets);
-        const name = data.client && data.client.name ? ` (${data.client.name})` : '';
-        setPhoneStatus(`Cadastro localizado${name}. Confira os dados abaixo.`, 'success');
+        state.lookupFound = true;
+        if (data.verified) {
+          fillTutorFromClient(data.client);
+          renderRegisteredPets(data.pets);
+          hidePhoneOtpField();
+          setPhoneStatus('Telefone confirmado e cadastro localizado. Confira os dados abaixo.', 'success');
+        } else {
+          if (state.verifiedPhoneDigits === digits) resetPhoneVerification();
+          renderRegisteredPets([]);
+          showPhoneOtpField(data);
+          const label = data.client && data.client.name ? data.client.name : 'este telefone';
+          setPhoneStatus(
+            `Cadastro localizado para ${label} (${data.phone}). Confirme o telefone para preencher automaticamente.`,
+            'success'
+          );
+        }
       } else {
+        if (state.verifiedPhoneDigits === digits) resetPhoneVerification();
+        state.lookupFound = false;
+        hidePhoneOtpField();
         renderRegisteredPets([]);
         setPhoneStatus('Tudo certo! Vamos cadastrar seus dados nesta solicitação.', 'success');
       }
@@ -369,9 +481,31 @@
     const digits = phoneDigits(input.value);
     clearTimeout(state.lookupTimer);
 
+    if (state.verifiedPhoneDigits && state.verifiedPhoneDigits !== digits) {
+      resetPhoneVerification();
+    }
+    if (state.lookupDigits && state.lookupDigits !== digits) {
+      state.lookupDigits = '';
+      state.lookupFound = false;
+      renderRegisteredPets([]);
+      hidePhoneOtpField();
+      const nameInput = $('tutor-name');
+      if (nameInput && state.autoName && nameInput.value === state.autoName) {
+        nameInput.value = '';
+        state.autoName = '';
+      }
+      const addressInput = $('address');
+      if (addressInput && state.autoAddress && addressInput.value === state.autoAddress) {
+        addressInput.value = '';
+        state.autoAddress = '';
+      }
+    }
+
     if (!digits) {
       state.lookupRequestId += 1;
       state.lookupDigits = '';
+      state.lookupFound = false;
+      resetPhoneVerification();
       renderRegisteredPets([]);
       setPhoneStatus('Informe com DDD. Usamos o telefone para localizar seu cadastro.');
       return;
@@ -380,8 +514,10 @@
       if (state.lookupDigits) {
         state.lookupRequestId += 1;
         state.lookupDigits = '';
+        state.lookupFound = false;
         renderRegisteredPets([]);
       }
+      hidePhoneOtpField();
       setPhoneStatus(
         digits.length < 10
           ? 'Digite o DDD e o número completo do telefone.'
@@ -390,11 +526,100 @@
       return;
     }
     if (digits === state.lookupDigits) {
-      setPhoneStatus('Telefone já consultado.', 'success');
+      if (!state.lookupFound) setPhoneStatus('Telefone já consultado.', 'success');
       return;
     }
     setPhoneStatus('Buscando seu cadastro...');
     state.lookupTimer = setTimeout(() => lookupPhone(digits), 450);
+  }
+
+  async function requestPhoneOtp() {
+    const digits = phoneDigits($('phone').value);
+    if (!isValidPhoneDigits(digits)) {
+      setPhoneStatus('Informe um telefone válido com DDD antes de solicitar o código.', 'error');
+      return;
+    }
+    const button = $('phone-otp-request-btn');
+    button.disabled = true;
+    button.textContent = 'Enviando...';
+    setPhoneOtpStatus('Preparando envio seguro do código...');
+    try {
+      const proof = await getSecurityProof();
+      const turnstileEnabled = Boolean(state.config && state.config.turnstileSiteKey);
+      const turnstileToken = getTurnstileToken();
+      if (turnstileEnabled && !turnstileToken) {
+        throw new Error('Confirme a verificação de segurança antes de solicitar o código.');
+      }
+      const data = await apiPost('/api/agenda/phone-otp/request', {
+        phone: digits,
+        challengeId: proof.challengeId,
+        challengeAnswer: proof.challengeAnswer,
+        turnstileToken,
+        website: $('website').value,
+      });
+      resetTurnstile();
+      state.lookupDigits = digits;
+      const verifyBox = $('phone-otp-verify');
+      if (verifyBox) verifyBox.hidden = false;
+      const codeInput = $('phone-otp-code');
+      if (codeInput) {
+        codeInput.value = '';
+        codeInput.focus();
+      }
+      const channelLabel = data.channel === 'sms' ? 'SMS' : 'WhatsApp';
+      const minutes = Math.max(1, Math.round((Number(data.expiresInSeconds) || 600) / 60));
+      setPhoneOtpStatus(
+        `Código enviado por ${channelLabel} para ${data.phone}. Válido por ${minutes} minutos.`,
+        'success'
+      );
+      startOtpCooldown(Number(data.resendInSeconds) || 60);
+    } catch (error) {
+      resetTurnstile();
+      setPhoneOtpStatus(
+        error.message || 'Não foi possível enviar o código agora. Tente novamente.',
+        'error'
+      );
+      button.disabled = false;
+      button.textContent = 'Enviar código de verificação';
+    }
+  }
+
+  async function verifyPhoneOtp() {
+    const digits = phoneDigits($('phone').value);
+    const code = String($('phone-otp-code').value || '').replace(/\D/g, '');
+    if (!isValidPhoneDigits(digits)) {
+      setPhoneOtpStatus('Informe um telefone válido com DDD.', 'error');
+      return;
+    }
+    if (!/^\d{6}$/.test(code)) {
+      setPhoneOtpStatus('Informe os 6 dígitos do código recebido.', 'error');
+      $('phone-otp-code').focus();
+      return;
+    }
+    const button = $('phone-otp-verify-btn');
+    button.disabled = true;
+    button.textContent = 'Confirmando...';
+    try {
+      const data = await apiPost('/api/agenda/phone-otp/verify', {
+        phone: digits,
+        code,
+      });
+      state.phoneVerificationToken = data.verificationToken || '';
+      state.verifiedPhoneDigits = digits;
+      state.lookupDigits = digits;
+      state.lookupFound = true;
+      fillTutorFromClient(data.client);
+      renderRegisteredPets(data.pets || []);
+      hidePhoneOtpField();
+      setPhoneStatus('Telefone confirmado! Dados do tutor e dos pets preenchidos automaticamente.', 'success');
+      showFeedback('');
+      updateSummary();
+    } catch (error) {
+      setPhoneOtpStatus(error.message || 'Código inválido. Tente novamente.', 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Confirmar código';
+    }
   }
 
   /* --------------------------------------------------------------------------
@@ -1245,6 +1470,10 @@
       payload: {
         tutorName,
         phone: digits,
+        verificationToken:
+          state.verifiedPhoneDigits === digits && state.phoneVerificationToken
+            ? state.phoneVerificationToken
+            : '',
         address: hasTaxi ? address : '',
         petName,
         species: speciesInput.value,
@@ -1523,6 +1752,25 @@
       clearTimeout(state.lookupTimer);
       if (digits !== state.lookupDigits) lookupPhone(digits);
     });
+
+    const otpRequestBtn = $('phone-otp-request-btn');
+    if (otpRequestBtn) otpRequestBtn.addEventListener('click', requestPhoneOtp);
+    const otpVerifyBtn = $('phone-otp-verify-btn');
+    if (otpVerifyBtn) otpVerifyBtn.addEventListener('click', verifyPhoneOtp);
+    const otpCodeInput = $('phone-otp-code');
+    if (otpCodeInput) {
+      otpCodeInput.addEventListener('input', () => {
+        const digits = otpCodeInput.value.replace(/\D/g, '').slice(0, 6);
+        if (otpCodeInput.value !== digits) otpCodeInput.value = digits;
+        setPhoneOtpStatus('');
+      });
+      otpCodeInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          verifyPhoneOtp();
+        }
+      });
+    }
 
     const address = $('address');
     address.addEventListener('input', () => {

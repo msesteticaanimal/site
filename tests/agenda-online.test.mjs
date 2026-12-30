@@ -95,6 +95,17 @@ async function createAgendaBooking(overrides = {}, { ip = uniqueIp(), env } = {}
   );
 }
 
+async function lookupClient(phone, { ip = uniqueIp(), env, verificationToken } = {}) {
+  const proof = await solveChallenge(ip, env);
+  const params = new URLSearchParams({
+    phone,
+    challengeId: proof.challengeId,
+    challengeAnswer: proof.challengeAnswer,
+  });
+  if (verificationToken) params.set('verificationToken', verificationToken);
+  return call('GET', `/api/agenda/client?${params.toString()}`, undefined, { ip, env });
+}
+
 function addDaysText(dateText, days) {
   const [year, month, day] = dateText.split('-').map(Number);
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
@@ -377,25 +388,26 @@ test('agendamento com vários serviços, ocupação e autopreenchimento por tele
   assert.equal(availability.slots.find((slot) => slot.time === '10:00').remaining, 2);
 
   const lookupUrl = `/api/agenda/client?phone=${encodeURIComponent('+55 (51) 99999-0001')}`;
-  const found = await ok('GET', lookupUrl);
+  const missingProof = await call('GET', lookupUrl);
+  assert.equal(missingProof.status, 400);
+  assert.equal(missingProof.code, 'CHALLENGE_INVALID');
+
+  const found = await lookupClient('+55 (51) 99999-0001');
+  assert.equal(found.status, 200, found.error);
   assert.equal(found.found, true);
-  assert.equal(found.client.name, 'Maria Silva');
-  assert.equal(found.pets.length, 1);
-  assert.deepEqual(
-    {
-      name: found.pets[0].name,
-      species: found.pets[0].species,
-      size: found.pets[0].size,
-      breed: found.pets[0].breed,
-      notes: found.pets[0].notes,
-    },
-    { name: 'Thor', species: 'gato', size: 'P', breed: 'Siamês', notes: 'Não gosta de secador' }
-  );
+  assert.equal(found.verified, false);
+  assert.equal(found.requiresVerification, true);
+  assert.equal(found.client.name, 'M*** S***');
+  assert.equal(found.client.address, '');
+  assert.deepEqual(found.pets, []);
+  assert.ok(!JSON.stringify(found).includes('Thor'));
+  assert.ok(!JSON.stringify(found).includes('Maria Silva'));
 
   const second = await createAgendaBooking({
     date,
     time: '10:00',
     phone: '51999990001',
+    tutorName: 'Impostor Teste',
     petName: 'thor',
     species: 'gato',
     petBreed: 'Persa',
@@ -405,11 +417,32 @@ test('agendamento com vários serviços, ocupação e autopreenchimento por tele
   });
   assert.equal(second.status, 201, second.error);
 
-  const lookupAfter = await ok('GET', '/api/agenda/client?phone=51999990001');
-  assert.equal(lookupAfter.pets.length, 1, 'pet com mesmo nome é atualizado, não duplicado');
-  assert.equal(lookupAfter.pets[0].breed, 'Persa');
-  assert.equal(lookupAfter.pets[0].size, 'G');
-  assert.equal(lookupAfter.pets[0].notes, 'Atualizado');
+  const storedClient = await db
+    .prepare('SELECT id, name, address FROM clients WHERE phone_normalized = ?')
+    .bind('5551999990001')
+    .first();
+  assert.equal(storedClient.name, 'Maria Silva');
+  assert.equal(storedClient.address, '');
+  const storedPet = await db
+    .prepare(
+      'SELECT species, size, breed, notes FROM pets WHERE client_id = ? AND name = ? COLLATE NOCASE'
+    )
+    .bind(storedClient.id, 'thor')
+    .first();
+  assert.deepEqual(
+    {
+      species: storedPet.species,
+      size: storedPet.size,
+      breed: storedPet.breed,
+      notes: storedPet.notes,
+    },
+    { species: 'gato', size: 'P', breed: 'Siamês', notes: 'Não gosta de secador' }
+  );
+  const storedPets = await db
+    .prepare('SELECT COUNT(*) AS total FROM pets WHERE client_id = ?')
+    .bind(storedClient.id)
+    .first();
+  assert.equal(storedPets.total, 1);
 
   const admin = await ok('GET', '/api/admin/bookings', undefined, { authenticated: true });
   const saved = admin.bookings.find((item) => item.id === booking.id);
@@ -425,9 +458,164 @@ test('agendamento com vários serviços, ocupação e autopreenchimento por tele
   assert.equal(saved.petSpecies, 'gato');
   assert.equal(saved.petSize, 'P');
 
-  const unknown = await ok('GET', '/api/agenda/client?phone=51999999999');
+  const unknown = await lookupClient('51999999999');
+  assert.equal(unknown.status, 200, unknown.error);
   assert.equal(unknown.found, false);
   assert.deepEqual(unknown.pets, []);
+  assert.equal(unknown.phone, '(51) *****-**99');
+});
+
+test('telefone confirma posse por OTP, mascara consulta, limita por telefone e libera atualização do cadastro', async () => {
+  const phone = '(51) 91234-5678';
+  const normalized = '5551912345678';
+  const date = await findOpenDate(14);
+  const created = await createAgendaBooking({
+    date,
+    time: '14:00',
+    phone,
+    tutorName: 'OTP Tutor',
+    petName: 'Luna',
+    species: 'gato',
+    size: 'P',
+    petBreed: 'Siamês',
+    notes: 'Inicial',
+    serviceIds: [31],
+  });
+  assert.equal(created.status, 201, created.error);
+
+  const masked = await lookupClient(phone);
+  assert.equal(masked.status, 200, masked.error);
+  assert.equal(masked.found, true);
+  assert.equal(masked.verified, false);
+  assert.equal(masked.requiresVerification, true);
+  assert.match(masked.client.name, /O\*\*\* T\*\*\*/);
+  assert.deepEqual(masked.pets, []);
+  assert.ok(!JSON.stringify(masked).includes('Luna'));
+
+  const env = { DB: db, OTP_WEBHOOK_URL: 'https://otp.test/send', OTP_CHANNEL: 'whatsapp' };
+  const originalFetch = globalThis.fetch;
+  const sent = [];
+  let otpCode = '';
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (url === 'https://otp.test/send') {
+      const body = JSON.parse(init.body);
+      sent.push(body);
+      otpCode = body.code;
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return originalFetch(input, init);
+  };
+
+  try {
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const ip = uniqueIp();
+      const proof = await solveChallenge(ip, env);
+      const requested = await call(
+        'POST',
+        '/api/agenda/phone-otp/request',
+        { phone, ...proof, website: '' },
+        { ip, env }
+      );
+      assert.equal(requested.status, 200, requested.error);
+      assert.equal(requested.sent, true);
+      assert.equal(requested.channel, 'whatsapp');
+      assert.match(requested.phone, /\*\*\*\*\*/);
+      assert.ok(!JSON.stringify(requested).includes(otpCode));
+      assert.equal(sent[attempt - 1].phoneNormalized, normalized);
+      assert.equal(sent[attempt - 1].phone, `+${normalized}`);
+      assert.match(sent[attempt - 1].message, /MS Estética Animal/);
+      // Libera o intervalo de reenvio para testar o limite por telefone.
+      await db
+        .prepare(
+          "UPDATE phone_otp_codes SET created_at = '2000-01-01T00:00:00.000Z' WHERE phone_normalized = ?"
+        )
+        .bind(normalized)
+        .run();
+    }
+    assert.equal(sent.length, 3);
+
+    const limited = await call(
+      'POST',
+      '/api/agenda/phone-otp/request',
+      { phone },
+      { ip: uniqueIp(), env }
+    );
+    assert.equal(limited.status, 429);
+    assert.equal(limited.code, 'RATE_LIMITED');
+    assert.match(limited.error, /Muitos códigos/);
+
+    const wrongCode = otpCode === '000000' ? '111111' : '000000';
+    const wrong = await call(
+      'POST',
+      '/api/agenda/phone-otp/verify',
+      { phone, code: wrongCode },
+      { ip: uniqueIp(), env }
+    );
+    assert.equal(wrong.status, 400);
+    assert.equal(wrong.code, 'OTP_INVALID');
+
+    const verified = await call(
+      'POST',
+      '/api/agenda/phone-otp/verify',
+      { phone, code: otpCode },
+      { ip: uniqueIp(), env }
+    );
+    assert.equal(verified.status, 200, verified.error);
+    assert.equal(verified.verified, true);
+    assert.equal(verified.client.name, 'OTP Tutor');
+    assert.equal(verified.pets.length, 1);
+    assert.equal(verified.pets[0].name, 'Luna');
+    assert.ok(verified.verificationToken && verified.verificationToken.length > 20);
+
+    const verifiedLookup = await lookupClient(phone, {
+      verificationToken: verified.verificationToken,
+      env,
+    });
+    assert.equal(verifiedLookup.status, 200, verifiedLookup.error);
+    assert.equal(verifiedLookup.verified, true);
+    assert.equal(verifiedLookup.client.name, 'OTP Tutor');
+    assert.equal(verifiedLookup.pets[0].name, 'Luna');
+
+    const updated = await createAgendaBooking(
+      {
+        date,
+        time: '15:00',
+        phone,
+        verificationToken: verified.verificationToken,
+        tutorName: 'OTP Tutor Atualizado',
+        petName: 'Luna',
+        species: 'gato',
+        size: 'G',
+        petBreed: 'Persa',
+        notes: 'Atualizado com OTP',
+        serviceIds: [32],
+      },
+      { env }
+    );
+    assert.equal(updated.status, 201, updated.error);
+
+    const clientRow = await db
+      .prepare('SELECT name FROM clients WHERE phone_normalized = ?')
+      .bind(normalized)
+      .first();
+    assert.equal(clientRow.name, 'OTP Tutor Atualizado');
+    const petRow = await db
+      .prepare(
+        'SELECT size, breed, notes FROM pets WHERE client_id = (SELECT id FROM clients WHERE phone_normalized = ?) AND name = ? COLLATE NOCASE'
+      )
+      .bind(normalized, 'Luna')
+      .first();
+    assert.deepEqual(
+      { size: petRow.size, breed: petRow.breed, notes: petRow.notes },
+      { size: 'G', breed: 'Persa', notes: 'Atualizado com OTP' }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('catálogo separa serviços de cães e gatos e bloqueia serviço incompatível', async () => {
