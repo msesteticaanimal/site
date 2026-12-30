@@ -337,8 +337,8 @@ test('desafio é obrigatório, de uso único e honeypot/origem bloqueiam bots', 
     petName: 'Mel',
     serviceId: 8,
   });
-  assert.equal(legacy.status, 400);
-  assert.equal(legacy.code, 'CHALLENGE_INVALID');
+  assert.equal(legacy.status, 410);
+  assert.equal(legacy.code, 'ENDPOINT_DISABLED');
 
   const count = await db
     .prepare("SELECT COUNT(*) AS total FROM bookings WHERE tutor_name = 'Bot Teste'")
@@ -647,8 +647,6 @@ test('catálogo separa serviços de cães e gatos e bloqueia serviço incompatí
   assert.equal(mismatch.status, 400);
   assert.equal(mismatch.code, 'SERVICE_SPECIES_MISMATCH');
 
-  const legacyIp = uniqueIp();
-  const legacyProof = await solveChallenge(legacyIp);
   const legacyMismatch = await call(
     'POST',
     '/api/bookings',
@@ -657,12 +655,11 @@ test('catálogo separa serviços de cães e gatos e bloqueia serviço incompatí
       petName: 'Mimi',
       petType: 'Gato',
       serviceId: 8,
-      ...legacyProof,
     },
-    { ip: legacyIp }
+    { ip: uniqueIp() }
   );
-  assert.equal(legacyMismatch.status, 400);
-  assert.equal(legacyMismatch.code, 'SERVICE_SPECIES_MISMATCH');
+  assert.equal(legacyMismatch.status, 410);
+  assert.equal(legacyMismatch.code, 'ENDPOINT_DISABLED');
 
   const catBooking = await createAgendaBooking({
     date,
@@ -1042,8 +1039,6 @@ test('Turnstile opcional exige token quando configurado', async () => {
   assert.equal(withoutToken.status, 400);
   assert.equal(withoutToken.code, 'SECURITY_CHECK_FAILED');
 
-  const legacyIp = uniqueIp();
-  const legacyProof = await solveChallenge(legacyIp, env);
   const legacyWithoutToken = await call(
     'POST',
     '/api/bookings',
@@ -1052,12 +1047,11 @@ test('Turnstile opcional exige token quando configurado', async () => {
       petType: 'Cão',
       petName: 'Mel',
       serviceId: 8,
-      ...legacyProof,
     },
-    { ip: legacyIp, env }
+    { ip: uniqueIp(), env }
   );
-  assert.equal(legacyWithoutToken.status, 400);
-  assert.equal(legacyWithoutToken.code, 'SECURITY_CHECK_FAILED');
+  assert.equal(legacyWithoutToken.status, 410);
+  assert.equal(legacyWithoutToken.code, 'ENDPOINT_DISABLED');
 
   const adminWithoutToken = await call(
     'POST',

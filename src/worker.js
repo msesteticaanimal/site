@@ -4178,8 +4178,12 @@ async function handleApi(request, env, url) {
     // Rotas públicas
     if (path === '/api/services' && method === 'GET') return await handlePublicServices(env, url);
     if (path === '/api/taxi/quote' && method === 'POST') return await handleTaxiQuote(request, env);
-    if (path === '/api/bookings' && method === 'POST') {
-      return await handleCreateBooking(request, env, url);
+    if (path === '/api/bookings') {
+      throw new HttpError(
+        410,
+        'O formulário antigo foi desativado. Use a agenda online em /agenda.',
+        'ENDPOINT_DISABLED'
+      );
     }
     if (path === '/api/agenda/config' && method === 'GET') {
       return await handleAgendaConfig(env);

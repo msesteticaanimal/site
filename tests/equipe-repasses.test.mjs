@@ -86,19 +86,72 @@ async function createService(name, roles, priceLabel) {
   return (await ok('POST', '/api/admin/services', servicePayload(name, roles, priceLabel))).service;
 }
 
+let bookingPhoneCounter = 0;
+let bookingSlotState = null;
+
+function localTodayText() {
+  return new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function addDaysDate(dateText, days) {
+  const [year, month, day] = dateText.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+function nextBookingSlot() {
+  const times = ['09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00'];
+  const today = localTodayText();
+  if (!bookingSlotState) bookingSlotState = { dayOffset: 1, timeIndex: 0, used: 0 };
+  const advanceDay = () => {
+    bookingSlotState.dayOffset += 1;
+    bookingSlotState.timeIndex = 0;
+    bookingSlotState.used = 0;
+    let date = addDaysDate(today, bookingSlotState.dayOffset);
+    while (new Date(`${date}T00:00:00Z`).getUTCDay() === 0) {
+      bookingSlotState.dayOffset += 1;
+      date = addDaysDate(today, bookingSlotState.dayOffset);
+    }
+  };
+  let date = addDaysDate(today, bookingSlotState.dayOffset);
+  while (new Date(`${date}T00:00:00Z`).getUTCDay() === 0) {
+    advanceDay();
+    date = addDaysDate(today, bookingSlotState.dayOffset);
+  }
+  if (bookingSlotState.timeIndex >= times.length) {
+    advanceDay();
+    date = addDaysDate(today, bookingSlotState.dayOffset);
+  }
+  const time = times[bookingSlotState.timeIndex];
+  bookingSlotState.used += 1;
+  if (bookingSlotState.used >= 2) {
+    bookingSlotState.used = 0;
+    bookingSlotState.timeIndex += 1;
+  }
+  return { date, time };
+}
+
 async function createBooking(service, extra = {}) {
   const ip = `198.51.100.${testIpCounter++ % 240}`;
   const challenge = await solveChallenge(ip);
+  const { date, time } = nextBookingSlot();
+  bookingPhoneCounter += 1;
   const result = await call(
     'POST',
-    '/api/bookings',
+    '/api/agenda/bookings',
     {
       tutorName: 'Maria',
+      phone: `519${String(10000000 + bookingPhoneCounter)}`,
       petName: 'Thor',
-      petType: 'Cão pequeno',
-      serviceId: service.id,
-      ...challenge,
+      species: 'cao',
+      size: 'M',
+      petBreed: 'SRD',
+      notes: '',
+      address: '',
+      serviceIds: [service.id],
+      date,
+      time,
       ...extra,
+      ...challenge,
     },
     { authenticated: false, ip }
   );

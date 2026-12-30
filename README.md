@@ -94,10 +94,10 @@ Antes de publicar, rode `npm run check` e `npm test`.
 - A página pública `/agenda` permite escolher um ou mais serviços em um combobox com busca,
   selecionar data e horário disponíveis e informar os dados do tutor e do pet. Cães e gatos,
   portes P/M/G e Táxi Pet (com endereço e valor por faixa) são suportados.
-- Cada serviço tem uma espécie atendida (`cao`, `gato` ou `ambos`). O catálogo do site, o
-  combobox da agenda e o formulário antigo exibem apenas os serviços compatíveis com a espécie
-  escolhida; o Táxi Pet atende cães e gatos. Serviços exclusivos de gato: Banho R$ 80,00,
-  Banho e Tosa Verão R$ 119,99 e Banho e Tosa Meia Estação R$ 139,90.
+- Cada serviço tem uma espécie atendida (`cao`, `gato` ou `ambos`). O catálogo do site e o
+  combobox da agenda exibem apenas os serviços compatíveis com a espécie escolhida; o Táxi Pet
+  atende cães e gatos. Serviços exclusivos de gato: Banho R$ 80,00, Banho e Tosa Verão
+  R$ 119,99 e Banho e Tosa Meia Estação R$ 139,90.
 - Cada solicitação nasce com status `novo` e ocupa uma vaga no horário. Cancelamentos liberam a
   vaga; atendimentos `concluido` continuam ocupando. A capacidade padrão é de 2 pets por horário.
 - O telefone brasileiro é normalizado (DDI + DDD + número) e identifica o cadastro. A consulta
@@ -125,8 +125,8 @@ Antes de publicar, rode `npm run check` e `npm test`.
   com o respectivo preço do catálogo. O painel mostra a data e o horário escolhidos pelo cliente
   e o detalhamento dos serviços para calcular o valor final.
 - As rotas públicas da agenda ficam em `/api/agenda/*` (configuração, dias, disponibilidade,
-  consulta por telefone, desafio e criação). O formulário antigo em `/api/bookings` continua
-  funcionando, também protegido por desafio.
+  consulta por telefone, OTP, desafio e criação). O endpoint legado `/api/bookings` foi
+  desativado e retorna `410 Gone` (`ENDPOINT_DISABLED`); o agendamento é feito pela agenda online.
 
 ### Confirmação da solicitação e envio ao motorista
 
@@ -158,9 +158,9 @@ Antes de publicar, rode `npm run check` e `npm test`.
   cada 10 minutos.
 - Cloudflare Turnstile é opcional: para ativar, configure os secrets/variáveis
   `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY` no Worker. Com ambos definidos, a verificação é
-  exigida no agendamento da agenda, no endpoint legado `/api/bookings`, na solicitação de OTP e
-  no login administrativo. Sem as chaves, a verificação não é exibida e a proteção padrão
-  (honeypot + PoW + limites) continua ativa. Não grave essas chaves no repositório.
+  exigida no agendamento da agenda, na solicitação de OTP e no login administrativo. Sem as
+  chaves, a verificação não é exibida e a proteção padrão (honeypot + PoW + limites) continua
+  ativa. Não grave essas chaves no repositório.
 - Recomenda-se complementar com regras de rate limiting/WAF no Cloudflare para `/api/*` e
   `/admin`, além do bloqueio já feito no Worker.
 
