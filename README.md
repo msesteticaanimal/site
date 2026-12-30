@@ -98,9 +98,9 @@ Antes de publicar, rode `npm run check` e `npm test`.
 - Depois que o cliente confirmar, o administrador altera o status para **Confirmado pelo
   cliente**. Se houver Táxi Pet, o card exibe o botão **Enviar dados ao motorista pelo
   WhatsApp** para cada motorista responsável com telefone cadastrado na aba Equipe. A mensagem
-  contém endereço, tipo de animal, descrição dos serviços e valor total a ser cobrado por todo
-  o serviço (é necessário ter o valor final e o motorista definidos em “Definir responsáveis e
-  valor”).
+  contém nome do tutor, telefone de contato, endereço, tipo de animal, descrição dos serviços e
+  valor total a ser cobrado por todo o serviço (é necessário ter o valor final e o motorista
+  definidos em “Definir responsáveis e valor”).
 - Solicitações em `aguardando_confirmacao` e `confirmado` continuam ocupando a vaga na agenda.
 - A aba **Solicitações** possui filtro por status (Todos, Novo, Aguardando confirmação do cliente,
   Confirmado pelo cliente, Em andamento, Concluído e Cancelado). A API aceita o mesmo filtro via

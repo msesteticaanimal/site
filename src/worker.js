@@ -1996,6 +1996,8 @@ function buildDriverDispatchWhatsAppMessage(booking) {
   const lines = [
     'Olá! Novo serviço de Táxi Pet na MS Estética Animal.',
     `• Solicitação nº ${booking.id}`,
+    `• Tutor(a): ${booking.tutorName || '—'}`,
+    `• Telefone de contato: ${booking.phone || '—'}`,
     `• Endereço: ${address}`,
     `• Tipo de animal: ${bookingPetSummary(booking) || '—'}`,
     `• Pet: ${booking.petName || '—'}`,

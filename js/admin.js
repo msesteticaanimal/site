@@ -191,7 +191,7 @@ function createBookingMessaging(booking) {
           makeEl(
             'p',
             'admin-hint',
-            'A mensagem inclui endereço, tipo de animal, descrição dos serviços e valor total a ser cobrado.'
+            'A mensagem inclui tutor, telefone de contato, endereço, tipo de animal, descrição dos serviços e valor total a ser cobrado.'
           )
         );
       }

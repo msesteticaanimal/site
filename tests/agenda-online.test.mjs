@@ -570,6 +570,8 @@ test('agenda com serviços e Táxi Pet soma o catálogo e repassa o táxi ao mot
     { authenticated: true }
   );
   assert.equal(confirmed.booking.status, 'confirmado');
+  assert.match(confirmed.booking.driverDispatchMessage, /Tutor\(a\): Táxi Combo/);
+  assert.match(confirmed.booking.driverDispatchMessage, /Telefone de contato: \(51\) 93222-0001/);
   assert.match(confirmed.booking.driverDispatchMessage, /Rua Integração/);
   assert.match(confirmed.booking.driverDispatchMessage, /Tipo de animal: Cão — Médio/);
   assert.match(confirmed.booking.driverDispatchMessage, /Banho — Pequeno \(pelo curto\/ralo\)/);
