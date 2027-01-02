@@ -1251,11 +1251,11 @@
       if (day.available) {
         statusText = `${day.slotsCount} hor${day.slotsCount === 1 ? '' : '.'}`;
         status.className = 'date-day-status is-available';
+      } else if (day.reason === 'blocked') {
+        statusText = day.blockedOrigin === 'feriado' ? 'Feriado' : 'Indisponível';
+        status.className = 'date-day-status';
       } else if (!day.isOpen) {
         statusText = 'Fechado';
-        status.className = 'date-day-status';
-      } else if (day.reason === 'blocked') {
-        statusText = 'Indisponível';
         status.className = 'date-day-status';
       } else {
         status.className = 'date-day-status';

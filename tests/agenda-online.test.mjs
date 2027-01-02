@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
 import { getPlatformProxy } from 'wrangler';
-import worker from '../src/worker.js';
+import worker, { easterSunday, getHolidaysForYear, holidayForDate } from '../src/worker.js';
 
 const require = createRequire(import.meta.url);
 const pow = require('../js/pow.js');
@@ -126,7 +126,7 @@ async function findOpenDate(minOffset = 2) {
   );
   for (let offset = minOffset; offset < minOffset + 14; offset += 1) {
     const date = addDaysText(config.today, offset);
-    if (openWeekdays.has(weekdayOf(date))) return date;
+    if (openWeekdays.has(weekdayOf(date)) && !holidayForDate(date)) return date;
   }
   throw new Error('Nenhuma data aberta encontrada para o teste.');
 }
@@ -1234,7 +1234,7 @@ test('painel configura horários, antecedências e datas bloqueadas', async () =
       await call(
         'PUT',
         '/api/admin/schedule',
-        { slotMinutes: 30, minLeadMinutes: 0, maxAdvanceDays: 15, hours: invalidBreak },
+        { slotMinutes: 30, minLeadMinutes: 0, maxAdvanceDays: 30, hours: invalidBreak },
         { authenticated: true }
       )
     ).status,
@@ -1249,7 +1249,7 @@ test('painel configura horários, antecedências e datas bloqueadas', async () =
       await call(
         'PUT',
         '/api/admin/schedule',
-        { slotMinutes: 30, minLeadMinutes: 0, maxAdvanceDays: 15, hours: duplicateDay },
+        { slotMinutes: 30, minLeadMinutes: 0, maxAdvanceDays: 30, hours: duplicateDay },
         { authenticated: true }
       )
     ).status,
@@ -1259,19 +1259,36 @@ test('painel configura horários, antecedências e datas bloqueadas', async () =
   const updated = await ok(
     'PUT',
     '/api/admin/schedule',
-    { slotMinutes: 30, minLeadMinutes: 0, maxAdvanceDays: 15, hours: customHours },
+    { slotMinutes: 30, minLeadMinutes: 0, maxAdvanceDays: 30, hours: customHours },
     { authenticated: true }
   );
   assert.equal(updated.settings.slotMinutes, 30);
   assert.equal(updated.settings.minLeadMinutes, 0);
-  assert.equal(updated.settings.maxAdvanceDays, 15);
+  assert.equal(updated.settings.maxAdvanceDays, 30);
 
   const config = await getConfig();
   assert.equal(config.slotMinutes, 30);
-  assert.equal(config.maxAdvanceDays, 15);
+  assert.equal(config.maxAdvanceDays, 30);
   assert.equal(config.schedule.find((row) => row.weekday === 1).closeTime, '12:00');
 
-  const monday = nextWeekday(config.today, 1, 10);
+  let monday = null;
+  for (let offset = 1; offset <= config.maxAdvanceDays; offset += 1) {
+    const candidate = addDaysText(config.today, offset);
+    if (weekdayOf(candidate) !== 1 || holidayForDate(candidate)) continue;
+    const occupied = await db
+      .prepare(
+        `SELECT COUNT(*) AS total FROM bookings
+          WHERE booking_date = ?
+            AND status IN ('novo', 'aguardando_confirmacao', 'confirmado', 'em_andamento', 'concluido')`
+      )
+      .bind(candidate)
+      .first();
+    if (!occupied || Number(occupied.total) === 0) {
+      monday = candidate;
+      break;
+    }
+  }
+  assert.ok(monday, 'deve haver uma segunda-feira livre dentro da antecedência');
   const availability = await ok('GET', `/api/agenda/availability?date=${monday}`);
   assert.equal(availability.isOpen, true);
   assert.equal(availability.capacity, 3);
@@ -1517,6 +1534,452 @@ test('Táxi Pet tenta variação sem número quando rua/número não retornam re
     assert.ok(queries[1].includes('123'));
     assert.equal(queries[2].includes('123'), false);
     assert.ok(queries[2].includes('Rua Sem Número'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('feriados nacionais, estaduais e municipais são calculados sem Carnaval/Corpus Christi', () => {
+  assert.equal(easterSunday(2024), '2024-03-31');
+  assert.equal(easterSunday(2025), '2025-04-20');
+  assert.equal(easterSunday(2027), '2027-03-28');
+
+  const holidays2027 = getHolidaysForYear(2027);
+  const friday2027 = holidays2027.get('2027-03-26');
+  assert.ok(friday2027);
+  assert.match(friday2027.name, /Sexta-feira Santa/);
+  assert.equal(friday2027.scope, 'nacional');
+
+  const fixed = [
+    ['2027-01-01', 'nacional'],
+    ['2027-04-21', 'nacional'],
+    ['2027-05-01', 'nacional'],
+    ['2027-09-07', 'nacional'],
+    ['2027-10-12', 'nacional'],
+    ['2027-11-02', 'nacional'],
+    ['2027-11-15', 'nacional'],
+    ['2027-11-20', 'nacional'],
+    ['2027-12-25', 'nacional'],
+    ['2027-09-20', 'estadual'],
+    ['2027-09-17', 'municipal'],
+  ];
+  for (const [date, scope] of fixed) {
+    const holiday = holidayForDate(date);
+    assert.ok(holiday, `feriado ausente: ${date}`);
+    assert.equal(holiday.scope, scope);
+    assert.ok(holiday.reason.includes(holiday.name));
+  }
+
+  // Carnaval (09/02/2027) e Corpus Christi (27/05/2027) são pontos facultativos.
+  assert.equal(holidayForDate('2027-02-09'), null);
+  assert.equal(holidayForDate('2027-05-27'), null);
+  assert.equal(holidayForDate('2027-03-27'), null);
+});
+
+test('feriado bloqueia agenda, desbloqueio de emergência persiste e bloqueio manual tem precedência', async () => {
+  const allWeekHours = Array.from({ length: 7 }, (_, weekday) => ({
+    weekday,
+    isOpen: true,
+    openTime: '09:00',
+    closeTime: '19:00',
+    breakStart: '12:00',
+    breakEnd: '13:00',
+    capacity: 5,
+  }));
+  await ok(
+    'PUT',
+    '/api/admin/schedule',
+    { slotMinutes: 60, minLeadMinutes: 0, maxAdvanceDays: 365, hours: allWeekHours },
+    { authenticated: true }
+  );
+
+  const config = await getConfig();
+  const today = config.today;
+  const startYear = Number(today.slice(0, 4));
+  const upcoming = [];
+  for (const year of [startYear, startYear + 1]) {
+    for (const holiday of getHolidaysForYear(year).values()) {
+      if (holiday.date > today && holiday.date <= addDaysText(today, 360)) {
+        upcoming.push(holiday);
+      }
+    }
+  }
+  upcoming.sort((a, b) => a.date.localeCompare(b.date));
+  assert.ok(upcoming.length > 0, 'deve haver feriado no próximo ano');
+  const holiday = upcoming[0];
+
+  const schedule = await ok('GET', '/api/admin/schedule', undefined, { authenticated: true });
+  const holidayBlock = schedule.holidayBlocks.find((item) => item.date === holiday.date);
+  assert.ok(holidayBlock, 'feriado deve aparecer em holidayBlocks');
+  assert.equal(holidayBlock.origin, 'feriado');
+  assert.equal(holidayBlock.holidayScope, holiday.scope);
+  assert.match(holidayBlock.reason, new RegExp(holiday.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.equal(
+    schedule.blockedDates.some((item) => item.date === holiday.date),
+    false,
+    'feriado não deve ser misturado aos bloqueios manuais'
+  );
+
+  const holidayAvailability = await ok(
+    'GET',
+    `/api/agenda/availability?date=${holiday.date}`
+  );
+  assert.equal(holidayAvailability.isOpen, false);
+  assert.equal(holidayAvailability.reason, 'blocked');
+  assert.equal(holidayAvailability.blockedOrigin, 'feriado');
+  assert.match(holidayAvailability.blockedReason, new RegExp(holiday.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
+  const holidayDays = await ok('GET', `/api/agenda/days?from=${holiday.date}&days=1`);
+  assert.equal(holidayDays.days[0].reason, 'blocked');
+  assert.equal(holidayDays.days[0].blockedOrigin, 'feriado');
+
+  const blockedBooking = await createAgendaBooking({
+    date: holiday.date,
+    time: '09:00',
+    phone: '(51) 95555-0101',
+  });
+  assert.equal(blockedBooking.status, 409);
+  assert.equal(blockedBooking.code, 'SLOT_UNAVAILABLE');
+
+  const unblocked = await ok(
+    'DELETE',
+    `/api/admin/schedule/blocked/${holiday.date}`,
+    undefined,
+    { authenticated: true }
+  );
+  assert.equal(unblocked.unblockedOrigin, 'feriado');
+  assert.equal(
+    unblocked.holidayBlocks.some((item) => item.date === holiday.date),
+    false
+  );
+  const exceptionRow = await db
+    .prepare('SELECT date, holiday_name, holiday_scope FROM schedule_holiday_exceptions WHERE date = ?')
+    .bind(holiday.date)
+    .first();
+  assert.ok(exceptionRow);
+  assert.equal(exceptionRow.holiday_name, holiday.name);
+  assert.equal(exceptionRow.holiday_scope, holiday.scope);
+
+  const openAfterUnblock = await ok(
+    'GET',
+    `/api/agenda/availability?date=${holiday.date}`
+  );
+  assert.equal(openAfterUnblock.isOpen, true);
+  assert.ok(openAfterUnblock.slots.length > 0);
+
+  const created = await createAgendaBooking({
+    date: holiday.date,
+    time: openAfterUnblock.slots[0].time,
+    phone: '(51) 95555-0102',
+  });
+  assert.equal(created.status, 201, created.error);
+
+  const persisted = await ok('GET', '/api/admin/schedule', undefined, { authenticated: true });
+  assert.equal(
+    persisted.holidayBlocks.some((item) => item.date === holiday.date),
+    false,
+    'feriado desbloqueado não pode ser rebloqueado automaticamente'
+  );
+
+  // Bloqueio manual prevalece sobre o feriado (mesmo já desbloqueado por exceção).
+  const manualBlock = await ok(
+    'POST',
+    '/api/admin/schedule/blocked',
+    { date: holiday.date, reason: 'Folga emergencial' },
+    { authenticated: true }
+  );
+  const manualItem = manualBlock.blockedDates.find((item) => item.date === holiday.date);
+  assert.ok(manualItem);
+  assert.equal(manualItem.origin, 'manual');
+  assert.equal(manualItem.reason, 'Folga emergencial');
+  assert.equal(
+    manualBlock.holidayBlocks.some((item) => item.date === holiday.date),
+    false
+  );
+
+  const manualAvailability = await ok(
+    'GET',
+    `/api/agenda/availability?date=${holiday.date}`
+  );
+  assert.equal(manualAvailability.reason, 'blocked');
+  assert.equal(manualAvailability.blockedOrigin, 'manual');
+  assert.equal(manualAvailability.blockedReason, 'Folga emergencial');
+
+  const manualRemoved = await ok(
+    'DELETE',
+    `/api/admin/schedule/blocked/${holiday.date}`,
+    undefined,
+    { authenticated: true }
+  );
+  assert.equal(manualRemoved.unblockedOrigin, 'manual');
+  assert.equal(
+    manualRemoved.holidayBlocks.some((item) => item.date === holiday.date),
+    false
+  );
+  const openAgain = await ok('GET', `/api/agenda/availability?date=${holiday.date}`);
+  assert.equal(openAgain.isOpen, true);
+
+  // Bloqueio manual em data comum continua funcionando e não cria exceção de feriado.
+  let normalDate = addDaysText(today, 1);
+  while (holidayForDate(normalDate)) normalDate = addDaysText(normalDate, 1);
+  const normalBlock = await ok(
+    'POST',
+    '/api/admin/schedule/blocked',
+    { date: normalDate, reason: 'Reunião da equipe' },
+    { authenticated: true }
+  );
+  assert.equal(normalBlock.blockedDates.find((item) => item.date === normalDate).origin, 'manual');
+  const normalRemoved = await ok(
+    'DELETE',
+    `/api/admin/schedule/blocked/${normalDate}`,
+    undefined,
+    { authenticated: true }
+  );
+  assert.equal(normalRemoved.unblockedOrigin, 'manual');
+  assert.equal(
+    await db
+      .prepare('SELECT date FROM schedule_holiday_exceptions WHERE date = ?')
+      .bind(normalDate)
+      .first(),
+    null
+  );
+});
+
+test('Google Agenda é opcional e sincroniza criação, edição, cancelamento e falhas', async () => {
+  const statusOff = await ok('GET', '/api/admin/schedule', undefined, { authenticated: true });
+  assert.equal(statusOff.googleCalendar.configured, false);
+  assert.equal(statusOff.googleCalendar.account, 'ms.banhoetosa@gmail.com');
+  assert.equal(statusOff.googleCalendar.calendarId, 'ms.banhoetosa@gmail.com');
+
+  const syncOff = await call(
+    'POST',
+    '/api/admin/schedule/google/sync',
+    undefined,
+    { authenticated: true }
+  );
+  assert.equal(syncOff.status, 400);
+  assert.equal(syncOff.code, 'GOOGLE_CALENDAR_NOT_CONFIGURED');
+
+  const keyPair = await webcrypto.subtle.generateKey(
+    {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256',
+    },
+    true,
+    ['sign', 'verify']
+  );
+  const pkcs8 = await webcrypto.subtle.exportKey('pkcs8', keyPair.privateKey);
+  const pemBody = Buffer.from(pkcs8).toString('base64').match(/.{1,64}/g).join('\n');
+  const privateKeyPem = `-----BEGIN PRIVATE KEY-----\n${pemBody}\n-----END PRIVATE KEY-----\n`;
+  const googleEnv = {
+    DB: db,
+    GOOGLE_SERVICE_ACCOUNT_EMAIL: 'agenda-test@example.iam.gserviceaccount.com',
+    GOOGLE_PRIVATE_KEY: privateKeyPem,
+    GOOGLE_CALENDAR_ID: 'ms.banhoetosa@gmail.com',
+  };
+
+  const statusOn = await ok('GET', '/api/admin/schedule', undefined, {
+    authenticated: true,
+    env: googleEnv,
+  });
+  assert.equal(statusOn.googleCalendar.configured, true);
+  assert.equal(statusOn.googleCalendar.account, 'ms.banhoetosa@gmail.com');
+  assert.equal(statusOn.googleCalendar.calendarId, 'ms.banhoetosa@gmail.com');
+
+  const originalFetch = globalThis.fetch;
+  const jsonResponse = (data, status = 200) =>
+    new Response(JSON.stringify(data), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  const google = {
+    mode: 'ok',
+    failNextPostWith401: true,
+    createdCount: 0,
+    tokenCalls: [],
+    eventCalls: [],
+  };
+
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.hostname === 'oauth2.googleapis.com') {
+      google.tokenCalls.push({ body: String(init.body || '') });
+      return jsonResponse({
+        access_token: `google-token-${google.tokenCalls.length}`,
+        expires_in: 3600,
+        token_type: 'Bearer',
+      });
+    }
+    if (
+      url.hostname === 'www.googleapis.com' &&
+      url.pathname.startsWith('/calendar/v3/calendars/')
+    ) {
+      const method = String(init.method || 'GET').toUpperCase();
+      const body = init.body ? JSON.parse(init.body) : null;
+      const auth = init.headers && init.headers.Authorization;
+      google.eventCalls.push({ method, url: url.toString(), body, auth });
+      if (google.mode === 'fail') {
+        return jsonResponse(
+          { error: { code: 500, message: 'Falha simulada no Google Agenda' } },
+          500
+        );
+      }
+      if (method === 'POST' && google.failNextPostWith401) {
+        google.failNextPostWith401 = false;
+        return jsonResponse({ error: { code: 401, message: 'Invalid Credentials' } }, 401);
+      }
+      const eventsMarker = '/events';
+      const markerIndex = url.pathname.indexOf(eventsMarker);
+      const tail = url.pathname.slice(markerIndex + eventsMarker.length);
+      if (method === 'POST') {
+        google.createdCount += 1;
+        return jsonResponse({ id: `evt-${google.createdCount}`, ...(body || {}) }, 200);
+      }
+      const eventId = decodeURIComponent(tail.replace(/^\//, ''));
+      if (method === 'PATCH') {
+        return jsonResponse({ id: eventId, ...(body || {}) }, 200);
+      }
+      if (method === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
+    }
+    return originalFetch(input, init);
+  };
+
+  try {
+    const config = await getConfig();
+    let date = addDaysText(config.today, 3);
+    while (holidayForDate(date)) date = addDaysText(date, 1);
+    const availability = await ok('GET', `/api/agenda/availability?date=${date}`);
+    assert.ok(availability.slots.length > 0);
+    const time = availability.slots[0].time;
+
+    const created = await createAgendaBooking(
+      {
+        date,
+        time,
+        phone: '(51) 95555-0201',
+        petName: 'Google Pet',
+      },
+      { env: googleEnv }
+    );
+    assert.equal(created.status, 201, created.error);
+    const bookingId = created.booking.id;
+
+    // Primeira tentativa recebe 401, o Worker renova o token e repete a chamada.
+    assert.equal(google.tokenCalls.length, 2);
+    const postCalls = google.eventCalls.filter((item) => item.method === 'POST');
+    assert.equal(postCalls.length, 2);
+    assert.equal(google.eventCalls[0].auth, 'Bearer google-token-1');
+    assert.equal(google.eventCalls[1].auth, 'Bearer google-token-2');
+    const payload = postCalls[1].body;
+    assert.match(payload.summary, /Google Pet/);
+    assert.match(payload.description, new RegExp(`Solicitação #${bookingId}`));
+    assert.equal(payload.start.dateTime, `${date}T${time}:00-03:00`);
+    assert.equal(payload.start.timeZone, 'America/Sao_Paulo');
+    assert.equal(payload.end.timeZone, 'America/Sao_Paulo');
+    assert.notEqual(payload.end.dateTime, payload.start.dateTime);
+    assert.equal(payload.extendedProperties.private.bookingId, String(bookingId));
+    assert.equal(payload.attendees, undefined);
+
+    const syncedRow = await db
+      .prepare(
+        'SELECT google_event_id, calendar_id, sync_status, last_error FROM booking_calendar_events WHERE booking_id = ?'
+      )
+      .bind(bookingId)
+      .first();
+    assert.equal(syncedRow.sync_status, 'synced');
+    assert.equal(syncedRow.google_event_id, 'evt-1');
+    assert.equal(syncedRow.calendar_id, 'ms.banhoetosa@gmail.com');
+    assert.equal(syncedRow.last_error, '');
+
+    const confirmed = await ok(
+      'PATCH',
+      `/api/admin/bookings/${bookingId}`,
+      { status: 'confirmado' },
+      { authenticated: true, env: googleEnv }
+    );
+    assert.equal(confirmed.booking.status, 'confirmado');
+    const patchCalls = google.eventCalls.filter((item) => item.method === 'PATCH');
+    assert.equal(patchCalls.length, 1);
+    assert.ok(patchCalls[0].url.endsWith('/events/evt-1'));
+    assert.match(patchCalls[0].body.description, /Confirmado pelo cliente/);
+
+    const changedServices = await ok(
+      'PUT',
+      `/api/admin/bookings/${bookingId}/services`,
+      { serviceIds: [10] },
+      { authenticated: true, env: googleEnv }
+    );
+    assert.equal(changedServices.booking.serviceId, 10);
+    const patchAfterServices = google.eventCalls.filter((item) => item.method === 'PATCH');
+    assert.equal(patchAfterServices.length, 2);
+    assert.match(patchAfterServices[1].body.summary, /Médio/);
+
+    await ok(
+      'PATCH',
+      `/api/admin/bookings/${bookingId}`,
+      { status: 'cancelado' },
+      { authenticated: true, env: googleEnv }
+    );
+    const deleteCalls = google.eventCalls.filter((item) => item.method === 'DELETE');
+    assert.equal(deleteCalls.length, 1);
+    assert.ok(deleteCalls[0].url.endsWith('/events/evt-1'));
+    const cancelledRow = await db
+      .prepare(
+        'SELECT google_event_id, sync_status FROM booking_calendar_events WHERE booking_id = ?'
+      )
+      .bind(bookingId)
+      .first();
+    assert.equal(cancelledRow.sync_status, 'cancelled');
+    assert.equal(cancelledRow.google_event_id, '');
+
+    // Falha do Google não impede a criação da solicitação e fica registrada.
+    google.mode = 'fail';
+    const originalConsoleError = console.error;
+    console.error = () => {};
+    let failedSyncBooking;
+    try {
+      failedSyncBooking = await createAgendaBooking(
+        {
+          date,
+          time: availability.slots[1] ? availability.slots[1].time : time,
+          phone: '(51) 95555-0202',
+          petName: 'Pet Falha',
+        },
+        { env: googleEnv }
+      );
+    } finally {
+      console.error = originalConsoleError;
+    }
+    assert.equal(failedSyncBooking.status, 201, failedSyncBooking.error);
+    const failedBookingId = failedSyncBooking.booking.id;
+    const errorRow = await db
+      .prepare('SELECT sync_status, last_error FROM booking_calendar_events WHERE booking_id = ?')
+      .bind(failedBookingId)
+      .first();
+    assert.equal(errorRow.sync_status, 'error');
+    assert.match(errorRow.last_error, /Falha simulada/);
+
+    google.mode = 'ok';
+    const manualSync = await ok(
+      'POST',
+      '/api/admin/schedule/google/sync',
+      undefined,
+      { authenticated: true, env: googleEnv }
+    );
+    assert.equal(manualSync.errors, 0);
+    assert.ok(manualSync.synced >= 1);
+    assert.equal(manualSync.googleCalendar.configured, true);
+    assert.equal(manualSync.googleCalendar.sync.errors, 0);
+    const fixedRow = await db
+      .prepare('SELECT sync_status, google_event_id FROM booking_calendar_events WHERE booking_id = ?')
+      .bind(failedBookingId)
+      .first();
+    assert.equal(fixedRow.sync_status, 'synced');
+    assert.ok(fixedRow.google_event_id);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -24,6 +24,14 @@ const BOOKING_STATUSES = [
   'concluido',
   'cancelado',
 ];
+const BOOKING_STATUS_LABELS = {
+  novo: 'Novo',
+  aguardando_confirmacao: 'Aguardando confirmação do cliente',
+  confirmado: 'Confirmado pelo cliente',
+  em_andamento: 'Em andamento',
+  concluido: 'Concluído',
+  cancelado: 'Cancelado',
+};
 
 const ROLES = ['banhista', 'tosador', 'motorista'];
 const ROLE_LABELS = { banhista: 'Banhista', tosador: 'Tosador', motorista: 'Motorista' };
@@ -61,6 +69,12 @@ const OTP_MAX_ATTEMPTS = 5;
 const PHONE_VERIFICATION_TTL_MS = 30 * 60 * 1000;
 const OTP_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+const DEFAULT_GOOGLE_CALENDAR_ACCOUNT = 'ms.banhoetosa@gmail.com';
+const GOOGLE_CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GOOGLE_CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3/calendars';
+const GOOGLE_REQUEST_TIMEOUT_MS = 8000;
+let googleAccessTokenCache = { cacheKey: '', token: '', expiresAt: 0 };
 
 // O Brasil não adota horário de verão desde 2019: Brasília fica fixa em UTC-3.
 const LOCAL_UTC_OFFSET = '-03:00';
@@ -727,7 +741,119 @@ async function getScheduleHours(env) {
   }));
 }
 
-async function getBlockedDates(env) {
+/* --------------------------------------------------------------------------
+   Feriados (nacionais, estaduais do RS e municipais de Alvorada/RS)
+   -------------------------------------------------------------------------- */
+
+const HOLIDAY_SCOPE_LABELS = {
+  nacional: { scopeLabel: 'Nacional', originLabel: 'Feriado nacional' },
+  estadual: { scopeLabel: 'Estadual (RS)', originLabel: 'Feriado estadual (RS)' },
+  municipal: {
+    scopeLabel: 'Municipal (Alvorada/RS)',
+    originLabel: 'Feriado municipal (Alvorada/RS)',
+  },
+};
+
+const FIXED_HOLIDAYS = [
+  { monthDay: '01-01', name: 'Confraternização Universal', scope: 'nacional' },
+  { monthDay: '04-21', name: 'Tiradentes', scope: 'nacional' },
+  { monthDay: '05-01', name: 'Dia do Trabalho', scope: 'nacional' },
+  { monthDay: '09-07', name: 'Independência do Brasil', scope: 'nacional' },
+  { monthDay: '10-12', name: 'Nossa Senhora Aparecida', scope: 'nacional' },
+  { monthDay: '11-02', name: 'Finados', scope: 'nacional' },
+  { monthDay: '11-15', name: 'Proclamação da República', scope: 'nacional' },
+  {
+    monthDay: '11-20',
+    name: 'Dia Nacional de Zumbi e da Consciência Negra',
+    scope: 'nacional',
+  },
+  { monthDay: '12-25', name: 'Natal', scope: 'nacional' },
+  {
+    monthDay: '09-20',
+    name: 'Revolução Farroupilha (Data Magna do RS)',
+    scope: 'estadual',
+  },
+  {
+    monthDay: '09-17',
+    name: 'Aniversário de Alvorada',
+    scope: 'municipal',
+  },
+];
+
+const holidayYearCache = new Map();
+
+// Cálculo da Páscoa gregoriana (algoritmo de Meeus/Jones/Butcher).
+function easterSunday(year) {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function makeHoliday(date, name, scope) {
+  const labels = HOLIDAY_SCOPE_LABELS[scope] || HOLIDAY_SCOPE_LABELS.nacional;
+  return {
+    date,
+    name,
+    scope,
+    scopeLabel: labels.scopeLabel,
+    originLabel: labels.originLabel,
+    reason: `${labels.originLabel}: ${name}`,
+  };
+}
+
+function addHolidayToMap(map, date, name, scope) {
+  const existing = map.get(date);
+  if (existing) {
+    if (!existing.name.includes(name)) {
+      existing.name = `${existing.name} / ${name}`;
+      existing.reason = `${existing.originLabel}: ${existing.name}`;
+    }
+    return;
+  }
+  map.set(date, makeHoliday(date, name, scope));
+}
+
+function getHolidaysForYear(year) {
+  const numericYear = Number(year);
+  if (!Number.isInteger(numericYear) || numericYear < 1900 || numericYear > 9999) {
+    return new Map();
+  }
+  if (holidayYearCache.has(numericYear)) return holidayYearCache.get(numericYear);
+  const map = new Map();
+  for (const holiday of FIXED_HOLIDAYS) {
+    addHolidayToMap(map, `${numericYear}-${holiday.monthDay}`, holiday.name, holiday.scope);
+  }
+  // Sexta-feira Santa é o segundo dia antes da Páscoa (feriado nacional móvel).
+  // Carnaval e Corpus Christi são pontos facultativos e não bloqueiam a agenda.
+  addHolidayToMap(
+    map,
+    addDays(easterSunday(numericYear), -2),
+    'Sexta-feira Santa (Paixão de Cristo)',
+    'nacional'
+  );
+  holidayYearCache.set(numericYear, map);
+  return map;
+}
+
+function holidayForDate(dateText) {
+  if (!isValidDate(dateText)) return null;
+  const year = Number(dateText.slice(0, 4));
+  return getHolidaysForYear(year).get(dateText) || null;
+}
+
+async function getManualBlockedDates(env) {
   const rows = await env.DB.prepare(
     'SELECT date, reason, created_at FROM schedule_blocked_dates ORDER BY date ASC'
   ).all();
@@ -735,7 +861,48 @@ async function getBlockedDates(env) {
     date: row.date,
     reason: row.reason || '',
     createdAt: row.created_at,
+    origin: 'manual',
+    originLabel: 'Bloqueio manual',
+    holidayName: '',
+    holidayScope: '',
+    holidayScopeLabel: '',
   }));
+}
+
+async function getHolidayExceptions(env) {
+  const rows = await env.DB.prepare('SELECT date FROM schedule_holiday_exceptions').all();
+  return new Set((rows.results || []).map((row) => row.date));
+}
+
+async function getHolidayBlocks(env) {
+  const today = localDateText();
+  const [manualRows, exceptions] = await Promise.all([
+    env.DB.prepare('SELECT date FROM schedule_blocked_dates').all(),
+    getHolidayExceptions(env),
+  ]);
+  const manualDates = new Set((manualRows.results || []).map((row) => row.date));
+  const lastDate = addDays(today, 366);
+  const startYear = Number(today.slice(0, 4));
+  const endYear = Number(lastDate.slice(0, 4));
+  const blocks = [];
+  for (let year = startYear; year <= endYear; year += 1) {
+    for (const holiday of getHolidaysForYear(year).values()) {
+      if (holiday.date < today || holiday.date > lastDate) continue;
+      if (manualDates.has(holiday.date) || exceptions.has(holiday.date)) continue;
+      blocks.push({
+        date: holiday.date,
+        reason: holiday.reason,
+        createdAt: null,
+        origin: 'feriado',
+        originLabel: holiday.originLabel,
+        holidayName: holiday.name,
+        holidayScope: holiday.scope,
+        holidayScopeLabel: holiday.scopeLabel,
+      });
+    }
+  }
+  blocks.sort((a, b) => a.date.localeCompare(b.date));
+  return blocks;
 }
 
 function slotTimesForDay(hours, slotMinutes) {
@@ -760,10 +927,11 @@ function slotTimesForDay(hours, slotMinutes) {
 }
 
 async function loadAgendaDayContext(env, fromDate, toDate) {
-  const [settings, hours, blockedRows, countRows] = await Promise.all([
+  const [settings, hours, blockedRows, exceptionRows, countRows] = await Promise.all([
     getAgendaGeneralSettings(env),
     getScheduleHours(env),
     env.DB.prepare('SELECT date, reason FROM schedule_blocked_dates').all(),
+    env.DB.prepare('SELECT date FROM schedule_holiday_exceptions').all(),
     env.DB.prepare(
       `SELECT booking_date, booking_time, COUNT(*) AS occupied
          FROM bookings
@@ -777,6 +945,9 @@ async function loadAgendaDayContext(env, fromDate, toDate) {
 
   const blockedByDate = new Map();
   for (const row of blockedRows.results || []) blockedByDate.set(row.date, row.reason || '');
+  const holidayExceptions = new Set(
+    (exceptionRows.results || []).map((row) => row.date)
+  );
 
   const countsByDate = new Map();
   for (const row of countRows.results || []) {
@@ -784,7 +955,14 @@ async function loadAgendaDayContext(env, fromDate, toDate) {
     countsByDate.get(row.booking_date).set(row.booking_time, row.occupied);
   }
 
-  return { settings, hours, blockedByDate, countsByDate, today: localDateText() };
+  return {
+    settings,
+    hours,
+    blockedByDate,
+    holidayExceptions,
+    countsByDate,
+    today: localDateText(),
+  };
 }
 
 function buildDayAvailability(dateText, ctx) {
@@ -796,6 +974,10 @@ function buildDayAvailability(dateText, ctx) {
     isOpen: false,
     reason: '',
     blockedReason: '',
+    blockedOrigin: '',
+    holidayName: '',
+    holidayScope: '',
+    holidayScopeLabel: '',
     hours: null,
     capacity: 0,
     slotMinutes: ctx.settings.slotMinutes,
@@ -814,6 +996,17 @@ function buildDayAvailability(dateText, ctx) {
   if (ctx.blockedByDate.has(dateText)) {
     result.reason = 'blocked';
     result.blockedReason = ctx.blockedByDate.get(dateText) || '';
+    result.blockedOrigin = 'manual';
+    return result;
+  }
+  const holiday = holidayForDate(dateText);
+  if (holiday && !(ctx.holidayExceptions && ctx.holidayExceptions.has(dateText))) {
+    result.reason = 'blocked';
+    result.blockedReason = holiday.reason;
+    result.blockedOrigin = 'feriado';
+    result.holidayName = holiday.name;
+    result.holidayScope = holiday.scope;
+    result.holidayScopeLabel = holiday.scopeLabel;
     return result;
   }
 
@@ -2228,6 +2421,7 @@ async function handleAgendaDays(request, env, url) {
       slotsCount: availability.slots.length,
       reason: availability.reason,
       blockedReason: availability.blockedReason,
+      blockedOrigin: availability.blockedOrigin,
     });
   }
 
@@ -2703,6 +2897,439 @@ async function validateAntiBotSubmission(request, env, body) {
   await verifyTurnstile(env, request, body.turnstileToken);
 }
 
+/* --------------------------------------------------------------------------
+   Google Agenda (opcional, autenticação por conta de serviço)
+   -------------------------------------------------------------------------- */
+
+function getGoogleCalendarConfig(env) {
+  const calendarId =
+    String((env && env.GOOGLE_CALENDAR_ID) || '').trim() || DEFAULT_GOOGLE_CALENDAR_ACCOUNT;
+  const clientEmail = String((env && env.GOOGLE_SERVICE_ACCOUNT_EMAIL) || '').trim();
+  let privateKey = String((env && env.GOOGLE_PRIVATE_KEY) || '').trim();
+  if (
+    privateKey &&
+    ((privateKey.startsWith('"') && privateKey.endsWith('"')) ||
+      (privateKey.startsWith("'") && privateKey.endsWith("'")))
+  ) {
+    privateKey = privateKey.slice(1, -1);
+  }
+  privateKey = privateKey.replace(/\\n/g, '\n').trim();
+  return {
+    configured: Boolean(clientEmail && privateKey),
+    authMethod: 'service_account',
+    calendarId,
+    clientEmail,
+    privateKey,
+  };
+}
+
+function base64UrlFromBytes(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlFromText(text) {
+  return base64UrlFromBytes(new TextEncoder().encode(String(text)));
+}
+
+function googleApiErrorMessage(data, status) {
+  if (data && typeof data === 'object') {
+    if (data.error && typeof data.error === 'object' && data.error.message) {
+      return String(data.error.message);
+    }
+    if (typeof data.error === 'string') {
+      return data.error_description ? `${data.error}: ${data.error_description}` : data.error;
+    }
+    if (data.error_description) return String(data.error_description);
+  }
+  return `HTTP ${status}`;
+}
+
+async function createGoogleServiceAccountJwt(config) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = { alg: 'RS256', typ: 'JWT' };
+  const payload = {
+    iss: config.clientEmail,
+    scope: GOOGLE_CALENDAR_SCOPE,
+    aud: GOOGLE_TOKEN_URL,
+    iat: now,
+    exp: now + 3600,
+  };
+  const signingInput = `${base64UrlFromText(JSON.stringify(header))}.${base64UrlFromText(
+    JSON.stringify(payload)
+  )}`;
+  const base64Key = config.privateKey
+    .replace(/-----BEGIN [^-]+-----/g, '')
+    .replace(/-----END [^-]+-----/g, '')
+    .replace(/\s+/g, '');
+  let cryptoKey;
+  try {
+    const keyBytes = base64ToBytes(base64Key);
+    cryptoKey = await crypto.subtle.importKey(
+      'pkcs8',
+      keyBytes,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+  } catch {
+    throw new Error(
+      'GOOGLE_PRIVATE_KEY inválida. Use a chave private_key (PKCS#8) do JSON da conta de serviço.'
+    );
+  }
+  const signature = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    cryptoKey,
+    new TextEncoder().encode(signingInput)
+  );
+  return `${signingInput}.${base64UrlFromBytes(new Uint8Array(signature))}`;
+}
+
+async function getGoogleAccessToken(config, { forceRefresh = false } = {}) {
+  const cacheKey = `${config.clientEmail}:${config.privateKey.length}:${config.privateKey.slice(
+    -24
+  )}`;
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    googleAccessTokenCache.cacheKey === cacheKey &&
+    googleAccessTokenCache.token &&
+    googleAccessTokenCache.expiresAt > now + 60000
+  ) {
+    return googleAccessTokenCache.token;
+  }
+  const assertion = await createGoogleServiceAccountJwt(config);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GOOGLE_REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion,
+      }).toString(),
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (!response.ok || !data || !data.access_token) {
+      const error = new Error(
+        `Google Agenda recusou a autenticação: ${googleApiErrorMessage(data, response.status)}`
+      );
+      error.status = response.status;
+      throw error;
+    }
+    const expiresIn = Number(data.expires_in) || 3600;
+    googleAccessTokenCache = {
+      cacheKey,
+      token: String(data.access_token),
+      expiresAt: now + expiresIn * 1000,
+    };
+    return googleAccessTokenCache.token;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function googleCalendarApiRequest(config, method, url, { body, allowStatuses = [] } = {}) {
+  const execute = async (accessToken) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GOOGLE_REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetch(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: 'application/json',
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+      const text = await response.text();
+      let data = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      return { ok: response.ok, status: response.status, data };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let result = await execute(await getGoogleAccessToken(config));
+  if (result.status === 401) {
+    result = await execute(await getGoogleAccessToken(config, { forceRefresh: true }));
+  }
+  if (!result.ok && !allowStatuses.includes(result.status)) {
+    const error = new Error(googleApiErrorMessage(result.data, result.status));
+    error.status = result.status;
+    throw error;
+  }
+  return result.data || {};
+}
+
+function formatGoogleCalendarDateTime(dateText, timeText, addMinutes = 0) {
+  const [year, month, day] = dateText.split('-').map(Number);
+  const [hour, minute] = timeText.split(':').map(Number);
+  const value = new Date(Date.UTC(year, month - 1, day, hour, minute + addMinutes));
+  const pad = (number) => String(number).padStart(2, '0');
+  return `${value.getUTCFullYear()}-${pad(value.getUTCMonth() + 1)}-${pad(
+    value.getUTCDate()
+  )}T${pad(value.getUTCHours())}:${pad(value.getUTCMinutes())}:00${LOCAL_UTC_OFFSET}`;
+}
+
+function buildGoogleCalendarEventPayload(booking, slotMinutes = 60) {
+  const serviceNames = bookingServiceNames(booking) || 'Atendimento';
+  const petSummary = bookingPetSummary(booking);
+  const statusLabel = BOOKING_STATUS_LABELS[booking.status] || booking.status || '';
+  const lines = [
+    `Solicitação #${booking.id} — ${statusLabel}`,
+    `Tutor(a): ${booking.tutorName || '—'}`,
+    `Telefone: ${booking.phone || '—'}`,
+    `Pet: ${booking.petName || '—'}${petSummary ? ` (${petSummary})` : ''}`,
+    `Serviço(s): ${serviceNames}`,
+    `Data/horário: ${formatDateBR(booking.bookingDate)} às ${booking.bookingTime}`,
+  ];
+  const address = (booking.quote && booking.quote.resolvedAddress) || booking.address;
+  if (address) lines.push(`Endereço do Táxi Pet: ${address}`);
+  if (booking.notes) lines.push(`Observações: ${booking.notes}`);
+  const totalCents = bookingTotalCents(booking);
+  if (totalCents !== null && totalCents !== undefined) {
+    lines.push(`Valor final: ${formatBRL(totalCents)}`);
+  }
+  const discountCents = Math.max(0, Number(booking.discountCents) || 0);
+  if (discountCents > 0) {
+    lines.push(
+      `Desconto: ${formatBRL(discountCents)}${
+        booking.discountNote ? ` (${booking.discountNote})` : ''
+      }`
+    );
+  }
+  lines.push('Evento gerado automaticamente pela agenda do site.');
+  const duration = Math.max(15, Number(slotMinutes) || 60);
+  return {
+    summary: `${serviceNames} — ${booking.petName || 'Pet'} (${booking.tutorName || 'Tutor'})`,
+    description: lines.join('\n'),
+    location: address || undefined,
+    start: {
+      dateTime: formatGoogleCalendarDateTime(booking.bookingDate, booking.bookingTime, 0),
+      timeZone: 'America/Sao_Paulo',
+    },
+    end: {
+      dateTime: formatGoogleCalendarDateTime(booking.bookingDate, booking.bookingTime, duration),
+      timeZone: 'America/Sao_Paulo',
+    },
+    extendedProperties: {
+      private: {
+        bookingId: String(booking.id),
+        source: 'ms-esteticaanimal-site',
+      },
+    },
+  };
+}
+
+function googleCalendarEventsUrl(config, eventId = '') {
+  const base = `${GOOGLE_CALENDAR_API_BASE}/${encodeURIComponent(config.calendarId)}/events`;
+  return eventId ? `${base}/${encodeURIComponent(eventId)}` : base;
+}
+
+async function saveGoogleCalendarEventState(
+  env,
+  bookingId,
+  { googleEventId, calendarId, syncStatus, lastError = '', syncedAt = null }
+) {
+  await env.DB.prepare(
+    `INSERT INTO booking_calendar_events
+       (booking_id, google_event_id, calendar_id, sync_status, last_error, synced_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(booking_id) DO UPDATE SET
+       google_event_id = excluded.google_event_id,
+       calendar_id = excluded.calendar_id,
+       sync_status = excluded.sync_status,
+       last_error = excluded.last_error,
+       synced_at = excluded.synced_at,
+       updated_at = excluded.updated_at`
+  )
+    .bind(
+      bookingId,
+      googleEventId || '',
+      calendarId || '',
+      syncStatus,
+      String(lastError || '').slice(0, 500),
+      syncedAt,
+      nowIso()
+    )
+    .run();
+}
+
+async function recordGoogleCalendarSyncError(env, bookingId, message, calendarId) {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO booking_calendar_events
+         (booking_id, google_event_id, calendar_id, sync_status, last_error, synced_at, updated_at)
+       VALUES (?, '', ?, 'error', ?, NULL, ?)
+       ON CONFLICT(booking_id) DO UPDATE SET
+         calendar_id = excluded.calendar_id,
+         sync_status = 'error',
+         last_error = excluded.last_error,
+         updated_at = excluded.updated_at`
+    )
+      .bind(bookingId, calendarId || '', String(message || '').slice(0, 500), nowIso())
+      .run();
+  } catch (error) {
+    console.error('Falha ao registrar erro de sincronização do Google Agenda:', error);
+  }
+}
+
+async function syncBookingToGoogleCalendar(env, booking, config) {
+  const existing = await env.DB.prepare(
+    'SELECT google_event_id FROM booking_calendar_events WHERE booking_id = ?'
+  )
+    .bind(booking.id)
+    .first();
+  const eventId = existing && existing.google_event_id ? String(existing.google_event_id) : '';
+
+  if (booking.status === 'cancelado') {
+    if (eventId) {
+      await googleCalendarApiRequest(config, 'DELETE', googleCalendarEventsUrl(config, eventId), {
+        allowStatuses: [404, 410],
+      });
+    }
+    await saveGoogleCalendarEventState(env, booking.id, {
+      googleEventId: '',
+      calendarId: config.calendarId,
+      syncStatus: 'cancelled',
+      syncedAt: nowIso(),
+    });
+    return { synced: true, action: 'cancelled' };
+  }
+
+  if (!isValidDate(booking.bookingDate) || !isValidTime(booking.bookingTime)) {
+    return { synced: false, reason: 'missing_schedule' };
+  }
+
+  const settings = await getAgendaGeneralSettings(env);
+  const eventPayload = buildGoogleCalendarEventPayload(booking, settings.slotMinutes);
+  let action = 'updated';
+  let savedEventId = eventId;
+
+  if (eventId) {
+    try {
+      await googleCalendarApiRequest(config, 'PATCH', googleCalendarEventsUrl(config, eventId), {
+        body: eventPayload,
+      });
+    } catch (error) {
+      if (error && (error.status === 404 || error.status === 410)) {
+        const created = await googleCalendarApiRequest(
+          config,
+          'POST',
+          googleCalendarEventsUrl(config),
+          { body: eventPayload }
+        );
+        savedEventId = String((created && created.id) || '');
+        action = 'created';
+      } else {
+        throw error;
+      }
+    }
+  } else {
+    const created = await googleCalendarApiRequest(config, 'POST', googleCalendarEventsUrl(config), {
+      body: eventPayload,
+    });
+    savedEventId = String((created && created.id) || '');
+    action = 'created';
+  }
+
+  if (!savedEventId) {
+    throw new Error('O Google Agenda não retornou o identificador do evento.');
+  }
+  await saveGoogleCalendarEventState(env, booking.id, {
+    googleEventId: savedEventId,
+    calendarId: config.calendarId,
+    syncStatus: 'synced',
+    syncedAt: nowIso(),
+  });
+  return { synced: true, action, eventId: savedEventId };
+}
+
+async function syncBookingToGoogleCalendarSafely(env, booking) {
+  const config = getGoogleCalendarConfig(env);
+  if (!config.configured) return { synced: false, reason: 'not_configured' };
+  if (!booking || !booking.id) return { synced: false, reason: 'invalid_booking' };
+  try {
+    return await syncBookingToGoogleCalendar(env, booking, config);
+  } catch (error) {
+    console.error(
+      `Falha ao sincronizar a solicitação #${booking.id} com o Google Agenda:`,
+      error
+    );
+    const message = error && error.message ? error.message : String(error);
+    await recordGoogleCalendarSyncError(env, booking.id, message, config.calendarId);
+    return { synced: false, error: message };
+  }
+}
+
+async function getGoogleCalendarStatus(env) {
+  const config = getGoogleCalendarConfig(env);
+  const status = {
+    configured: config.configured,
+    authMethod: config.authMethod,
+    account: DEFAULT_GOOGLE_CALENDAR_ACCOUNT,
+    calendarId: config.calendarId,
+  };
+  if (!config.configured) return status;
+  try {
+    const [summaryRows, lastError] = await Promise.all([
+      env.DB.prepare(
+        `SELECT sync_status, COUNT(*) AS total, MAX(updated_at) AS last_update
+           FROM booking_calendar_events
+          GROUP BY sync_status`
+      ).all(),
+      env.DB.prepare(
+        `SELECT last_error, updated_at
+           FROM booking_calendar_events
+          WHERE sync_status = 'error' AND last_error != ''
+          ORDER BY updated_at DESC
+          LIMIT 1`
+      ).first(),
+    ]);
+    let synced = 0;
+    let cancelled = 0;
+    let errors = 0;
+    let lastSyncAt = null;
+    for (const row of summaryRows.results || []) {
+      const count = Number(row.total) || 0;
+      if (row.sync_status === 'synced') synced = count;
+      else if (row.sync_status === 'cancelled') cancelled = count;
+      else if (row.sync_status === 'error') errors = count;
+      if (row.last_update && (!lastSyncAt || row.last_update > lastSyncAt)) {
+        lastSyncAt = row.last_update;
+      }
+    }
+    status.sync = {
+      synced,
+      cancelled,
+      errors,
+      lastSyncAt,
+      lastError: lastError ? lastError.last_error || '' : '',
+      lastErrorAt: lastError ? lastError.updated_at || '' : '',
+    };
+  } catch (error) {
+    console.error('Falha ao consultar o status do Google Agenda:', error);
+  }
+  return status;
+}
+
 async function handleCreateAgendaBooking(request, env, url) {
   assertSameOrigin(request, url);
   const ip = clientIp(request);
@@ -2985,6 +3612,8 @@ async function handleCreateAgendaBooking(request, env, url) {
     updatedAt: now,
   };
 
+  await syncBookingToGoogleCalendarSafely(env, booking);
+
   return json(
     {
       ok: true,
@@ -2995,17 +3624,23 @@ async function handleCreateAgendaBooking(request, env, url) {
   );
 }
 
+async function getAdminScheduleData(env) {
+  const [settings, hours, blockedDates, holidayBlocks, googleCalendar] = await Promise.all([
+    getAgendaGeneralSettings(env),
+    getScheduleHours(env),
+    getManualBlockedDates(env),
+    getHolidayBlocks(env),
+    getGoogleCalendarStatus(env),
+  ]);
+  return { settings, hours, blockedDates, holidayBlocks, googleCalendar };
+}
+
 async function handleAdminSchedule(request, env, url) {
   const method = request.method.toUpperCase();
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
   if (path === '/api/admin/schedule' && method === 'GET') {
-    const [settings, hours, blockedDates] = await Promise.all([
-      getAgendaGeneralSettings(env),
-      getScheduleHours(env),
-      getBlockedDates(env),
-    ]);
-    return json({ ok: true, settings, hours, blockedDates });
+    return json({ ok: true, ...(await getAdminScheduleData(env)) });
   }
 
   if (path === '/api/admin/schedule' && method === 'PUT') {
@@ -3116,12 +3751,46 @@ async function handleAdminSchedule(request, env, url) {
       }),
     ]);
 
-    const [settings, hours, blockedDates] = await Promise.all([
-      getAgendaGeneralSettings(env),
-      getScheduleHours(env),
-      getBlockedDates(env),
-    ]);
-    return json({ ok: true, settings, hours, blockedDates });
+    return json({ ok: true, ...(await getAdminScheduleData(env)) });
+  }
+
+  if (path === '/api/admin/schedule/google/sync' && method === 'POST') {
+    assertSameOrigin(request, url);
+    const config = getGoogleCalendarConfig(env);
+    if (!config.configured) {
+      throw new HttpError(
+        400,
+        'Google Agenda não configurado. Defina GOOGLE_SERVICE_ACCOUNT_EMAIL, GOOGLE_PRIVATE_KEY e GOOGLE_CALENDAR_ID no Worker.',
+        'GOOGLE_CALENDAR_NOT_CONFIGURED'
+      );
+    }
+    const rows = await env.DB.prepare(
+      `${BOOKING_SELECT}
+        WHERE (b.status IN ('novo', 'aguardando_confirmacao', 'confirmado', 'em_andamento', 'concluido')
+               AND b.booking_date != '' AND b.booking_time != '')
+           OR (b.status = 'cancelado' AND EXISTS (
+                 SELECT 1 FROM booking_calendar_events e
+                  WHERE e.booking_id = b.id AND e.google_event_id != ''
+               ))
+        ORDER BY b.booking_date, b.booking_time
+        LIMIT 200`
+    ).all();
+    const bookings = await rowsToBookings(env, rows.results || []);
+    let synced = 0;
+    let errors = 0;
+    for (const booking of bookings) {
+      const result = await syncBookingToGoogleCalendarSafely(env, booking);
+      if (result && result.synced) synced += 1;
+      else if (result && result.error) errors += 1;
+    }
+    const googleCalendar = await getGoogleCalendarStatus(env);
+    return json({
+      ok: true,
+      total: bookings.length,
+      synced,
+      errors,
+      googleCalendar,
+    });
   }
 
   if (path === '/api/admin/schedule/blocked' && method === 'POST') {
@@ -3131,12 +3800,16 @@ async function handleAdminSchedule(request, env, url) {
     if (!isValidDate(date)) throw new HttpError(400, 'Data inválida. Use o formato YYYY-MM-DD.');
     const reason = cleanText(body.reason, 'Motivo do bloqueio', { max: 200 });
     await env.DB.prepare(
-      `INSERT INTO schedule_blocked_dates (date, reason) VALUES (?, ?)
-       ON CONFLICT(date) DO UPDATE SET reason = excluded.reason`
+      `INSERT INTO schedule_blocked_dates (date, reason, origin) VALUES (?, ?, 'manual')
+       ON CONFLICT(date) DO UPDATE SET reason = excluded.reason, origin = 'manual'`
     )
       .bind(date, reason)
       .run();
-    return json({ ok: true, blockedDates: await getBlockedDates(env) }, 201);
+    const [blockedDates, holidayBlocks] = await Promise.all([
+      getManualBlockedDates(env),
+      getHolidayBlocks(env),
+    ]);
+    return json({ ok: true, blockedDates, holidayBlocks }, 201);
   }
 
   const blockedMatch = path.match(/^\/api\/admin\/schedule\/blocked\/(\d{4}-\d{2}-\d{2})$/);
@@ -3144,8 +3817,33 @@ async function handleAdminSchedule(request, env, url) {
     assertSameOrigin(request, url);
     const date = blockedMatch[1];
     if (!isValidDate(date)) throw new HttpError(400, 'Data inválida.');
+    const existing = await env.DB.prepare(
+      'SELECT date FROM schedule_blocked_dates WHERE date = ?'
+    )
+      .bind(date)
+      .first();
     await env.DB.prepare('DELETE FROM schedule_blocked_dates WHERE date = ?').bind(date).run();
-    return json({ ok: true, blockedDates: await getBlockedDates(env) });
+    const holiday = holidayForDate(date);
+    let unblockedOrigin = existing ? 'manual' : '';
+    if (holiday) {
+      // Desbloqueio de emergência: registra a exceção para o feriado não ser
+      // bloqueado automaticamente nas próximas consultas.
+      await env.DB.prepare(
+        `INSERT INTO schedule_holiday_exceptions (date, holiday_name, holiday_scope)
+         VALUES (?, ?, ?)
+         ON CONFLICT(date) DO UPDATE SET
+           holiday_name = excluded.holiday_name,
+           holiday_scope = excluded.holiday_scope`
+      )
+        .bind(date, holiday.name, holiday.scope)
+        .run();
+      if (!existing) unblockedOrigin = 'feriado';
+    }
+    const [blockedDates, holidayBlocks] = await Promise.all([
+      getManualBlockedDates(env),
+      getHolidayBlocks(env),
+    ]);
+    return json({ ok: true, blockedDates, holidayBlocks, unblockedOrigin });
   }
 
   throw new HttpError(404, 'Rota não encontrada.', 'NOT_FOUND');
@@ -4174,7 +4872,9 @@ async function handleAdminBookingAssignment(request, env, url, id) {
         WHERE id = ?`
     ).bind(priceCents, discountCents, discountNote, nowIso(), id),
   ]);
-  return json({ ok: true, booking: await getBooking(env, id) });
+  const updated = await getBooking(env, id);
+  await syncBookingToGoogleCalendarSafely(env, updated);
+  return json({ ok: true, booking: updated });
 }
 
 async function handleAdminBookingServices(request, env, url, id) {
@@ -4309,7 +5009,9 @@ async function handleAdminBookingServices(request, env, url, id) {
     ),
   ];
   await env.DB.batch(statements);
-  return json({ ok: true, booking: await getBooking(env, id) });
+  const updated = await getBooking(env, id);
+  await syncBookingToGoogleCalendarSafely(env, updated);
+  return json({ ok: true, booking: updated });
 }
 
 async function handleAdminBookings(request, env, url) {
@@ -4386,8 +5088,9 @@ async function handleAdminBookings(request, env, url) {
       ).bind(status, completedAt, now, id)
     );
     await env.DB.batch(statements);
-
-    return json({ ok: true, booking: await getBooking(env, id) });
+    const updated = await getBooking(env, id);
+    await syncBookingToGoogleCalendarSafely(env, updated);
+    return json({ ok: true, booking: updated });
   }
 
   throw new HttpError(404, 'Rota não encontrada.', 'NOT_FOUND');
@@ -4589,6 +5292,8 @@ async function handleApi(request, env, url) {
 /* --------------------------------------------------------------------------
    Entrada do Worker
    -------------------------------------------------------------------------- */
+
+export { easterSunday, getHolidaysForYear, holidayForDate };
 
 export default {
   async fetch(request, env) {

@@ -149,6 +149,59 @@ Antes de publicar, rode `npm run check`, `npm run build:assets` e `npm test`. O 
   consulta por telefone, OTP, desafio e criação). O endpoint legado `/api/bookings` foi
   desativado e retorna `410 Gone` (`ENDPOINT_DISABLED`); o agendamento é feito pela agenda online.
 
+### Feriados e desbloqueio de emergência
+
+- A agenda bloqueia automaticamente feriados nacionais, estaduais do Rio Grande do Sul e
+  municipais de Alvorada/RS:
+  - **Nacionais:** 01/01 (Confraternização Universal), Sexta-feira Santa (feriado móvel,
+    calculado pela Páscoa), 21/04 (Tiradentes), 01/05 (Dia do Trabalho), 07/09 (Independência
+    do Brasil), 12/10 (Nossa Senhora Aparecida), 02/11 (Finados), 15/11 (Proclamação da
+    República), 20/11 (Dia Nacional de Zumbi e da Consciência Negra) e 25/12 (Natal).
+  - **Estadual do RS:** 20/09 (Revolução Farroupilha / Data Magna do RS).
+  - **Municipal de Alvorada/RS:** 17/09 (Aniversário de Alvorada, Lei Municipal 1.191/2001).
+- Carnaval e Corpus Christi são pontos facultativos e não bloqueiam a agenda automaticamente
+  (podem ser bloqueados manualmente no painel se a equipe quiser folga nesses dias).
+- No painel, a lista de datas bloqueadas mostra a origem: **Bloqueio manual** ou **Feriado
+  nacional/estadual/municipal**, com o nome do feriado. Bloqueios manuais existentes são
+  preservados.
+- O desbloqueio de um feriado é uma exceção de emergência: o `DELETE
+  /api/admin/schedule/blocked/:date` registra a data em `schedule_holiday_exceptions`, a data
+  volta a aceitar agendamentos e não é bloqueada automaticamente nas próximas consultas. Se a
+  data for bloqueada manualmente depois, o bloqueio manual continua funcionando normalmente.
+- A regra fiscal/legal é calculada pelo Worker no fuso de Brasília (`America/Sao_Paulo`); os
+  feriados móveis são recalculados a cada ano.
+
+### Google Agenda (opcional)
+
+- A integração espelha as solicitações ativas (`novo`, `aguardando_confirmacao`,
+  `confirmado`, `em_andamento` e `concluido`) no calendário de `ms.banhoetosa@gmail.com`
+  (ou no calendário definido em `GOOGLE_CALENDAR_ID`). Criar uma solicitação cria o evento,
+  alterar status/serviços/valor atualiza o evento e cancelar remove o evento. Também é possível
+  usar o botão **Sincronizar agendamentos agora** na aba Agenda para reenviar os eventos ativos
+  e limpar cancelados.
+- A autenticação usa uma **conta de serviço** do Google Cloud com JWT RS256 assinado no próprio
+  Worker via Web Crypto (sem bibliotecas externas). A integração fica desativada enquanto os
+  secrets não estiverem configurados; falhas no Google são registradas em
+  `booking_calendar_events` e exibidas no painel, sem impedir o agendamento no site.
+- Configuração (nunca grave credenciais no repositório):
+  1. No Google Cloud Console, ative a **Google Calendar API** e crie uma conta de serviço;
+     gere uma chave JSON e copie `client_email` e `private_key` (PEM `-----BEGIN PRIVATE KEY-----`,
+     PKCS#8).
+  2. No Google Agenda de `ms.banhoetosa@gmail.com`, abra **Configurações → Compartilhar com
+     pessoas específicas**, adicione o e-mail da conta de serviço com permissão **Fazer
+     alterações nos eventos**.
+  3. Configure no Worker (Cloudflare Dashboard → Workers → `site-ms` → Settings → Variables and
+     Secrets, ou `npx wrangler secret put`):
+     - `GOOGLE_SERVICE_ACCOUNT_EMAIL`: e-mail da conta de serviço;
+     - `GOOGLE_PRIVATE_KEY`: chave privada PEM da conta de serviço (quebras de linha reais ou
+       `\n`);
+     - `GOOGLE_CALENDAR_ID` (opcional): padrão `ms.banhoetosa@gmail.com`.
+  4. Os eventos não usam convidados (`attendees`), pois contas de serviço sem delegação de
+     domínio não podem convidar participantes; o evento fica diretamente no calendário
+     compartilhado.
+- A migração `migrations/0011_feriados_google_calendar.sql` cria as exceções de feriado e a
+  tabela de estado da sincronização (`booking_calendar_events`).
+
 ### Confirmação da solicitação e envio ao motorista
 
 - Status da solicitação: `novo` → `aguardando_confirmacao` → `confirmado` → `em_andamento` →

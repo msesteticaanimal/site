@@ -1512,28 +1512,106 @@ function renderScheduleHours(hours) {
   }
 }
 
-function renderBlockedDates(blockedDates) {
+function renderBlockedDates(blockedDates, holidayBlocks) {
   ui.blockedList.replaceChildren();
-  if (!Array.isArray(blockedDates) || !blockedDates.length) {
+  const merged = new Map();
+  (Array.isArray(holidayBlocks) ? holidayBlocks : []).forEach((item) => {
+    if (item && item.date) merged.set(item.date, item);
+  });
+  (Array.isArray(blockedDates) ? blockedDates : []).forEach((item) => {
+    if (item && item.date) {
+      merged.set(item.date, { ...item, origin: item.origin || 'manual' });
+    }
+  });
+  const items = [...merged.values()].sort((a, b) => a.date.localeCompare(b.date));
+  if (!items.length) {
     ui.blockedList.appendChild(makeEl('p', 'admin-empty', 'Nenhuma data bloqueada.'));
     return;
   }
-  blockedDates.forEach((item) => {
+  items.forEach((item) => {
+    const isHoliday = item.origin === 'feriado';
     const row = makeEl('div', 'blocked-item');
-    const text = makeEl('span');
+    if (isHoliday) row.title = item.reason || item.holidayName || '';
+    const text = makeEl('span', 'blocked-item-text');
     text.appendChild(makeEl('strong', '', formatDateBR(item.date)));
     text.appendChild(
-      document.createTextNode(item.reason ? ` — ${item.reason}` : ' — sem motivo informado')
+      makeEl(
+        'span',
+        `admin-badge ${isHoliday ? 'admin-badge-holiday' : 'admin-badge-manual'}`,
+        item.originLabel || (isHoliday ? 'Feriado' : 'Bloqueio manual')
+      )
     );
+    const detail = isHoliday
+      ? item.holidayName || item.reason || 'Feriado'
+      : item.reason || 'sem motivo informado';
+    text.appendChild(makeEl('span', 'blocked-item-detail', `— ${detail}`));
     const removeButton = makeEl('button', 'btn-admin btn-admin-danger btn-admin-sm', 'Desbloquear');
     removeButton.type = 'button';
-    removeButton.addEventListener('click', () =>
-      handleUnblockDate(item.date, item.reason, removeButton)
-    );
+    removeButton.addEventListener('click', () => handleUnblockDate(item, removeButton));
     row.appendChild(text);
     row.appendChild(removeButton);
     ui.blockedList.appendChild(row);
   });
+}
+
+function renderGoogleCalendarStatus(status) {
+  const container = ui.googleCalendarStatus;
+  if (!container) return;
+  container.replaceChildren();
+  showAlert(ui.googleCalendarError, '');
+
+  const configured = Boolean(status && status.configured);
+  if (ui.googleCalendarSyncBtn) {
+    ui.googleCalendarSyncBtn.hidden = !configured;
+    ui.googleCalendarSyncBtn.disabled = !configured;
+  }
+
+  const head = makeEl('div', 'google-calendar-line');
+  head.appendChild(
+    makeEl(
+      'span',
+      `admin-badge ${configured ? 'admin-badge-active' : 'admin-badge-inactive'}`,
+      configured ? 'Configurado' : 'Não configurado'
+    )
+  );
+  head.appendChild(
+    makeEl(
+      'span',
+      '',
+      `Calendário: ${(status && status.calendarId) || 'ms.banhoetosa@gmail.com'}`
+    )
+  );
+  container.appendChild(head);
+
+  if (!configured) {
+    container.appendChild(
+      makeEl(
+        'p',
+        'admin-hint',
+        'Para espelhar as solicitações no Google Agenda, configure GOOGLE_SERVICE_ACCOUNT_EMAIL, GOOGLE_PRIVATE_KEY e GOOGLE_CALENDAR_ID no Worker e compartilhe o calendário com a conta de serviço (veja o README).'
+      )
+    );
+    return;
+  }
+
+  const sync = (status && status.sync) || {};
+  const summary = [`${Number(sync.synced) || 0} evento(s) sincronizado(s)`];
+  if (Number(sync.cancelled)) summary.push(`${Number(sync.cancelled)} cancelado(s)`);
+  if (Number(sync.errors)) summary.push(`${Number(sync.errors)} com falha`);
+  container.appendChild(makeEl('span', '', summary.join(' • ')));
+  if (sync.lastSyncAt) {
+    container.appendChild(
+      makeEl('span', 'admin-hint', `Última sincronização: ${formatDateTime(sync.lastSyncAt)}`)
+    );
+  }
+  if (sync.lastError) {
+    showAlert(
+      ui.googleCalendarError,
+      `Última falha de sincronização${
+        sync.lastErrorAt ? ` (${formatDateTime(sync.lastErrorAt)})` : ''
+      }: ${sync.lastError}`
+    );
+  }
 }
 
 function fillScheduleForm(data) {
@@ -1541,7 +1619,8 @@ function fillScheduleForm(data) {
   ui.scheduleMinLead.value = String(data.settings.minLeadMinutes);
   ui.scheduleMaxAdvance.value = String(data.settings.maxAdvanceDays);
   renderScheduleHours(data.hours);
-  renderBlockedDates(data.blockedDates);
+  renderBlockedDates(data.blockedDates, data.holidayBlocks);
+  renderGoogleCalendarStatus(data.googleCalendar);
 }
 
 async function loadSchedule() {
@@ -1635,8 +1714,11 @@ async function handleBlockedSubmit(event) {
       method: 'POST',
       body: { date, reason },
     });
-    if (state.schedule) state.schedule.blockedDates = data.blockedDates;
-    renderBlockedDates(data.blockedDates);
+    if (state.schedule) {
+      state.schedule.blockedDates = data.blockedDates;
+      state.schedule.holidayBlocks = data.holidayBlocks;
+    }
+    renderBlockedDates(data.blockedDates, data.holidayBlocks);
     ui.blockedReason.value = '';
     showToast('Data bloqueada.');
   } catch (error) {
@@ -1646,26 +1728,48 @@ async function handleBlockedSubmit(event) {
   }
 }
 
-async function handleUnblockDate(date, reason, button) {
-  if (
-    !window.confirm(
-      `Desbloquear ${formatDateBR(date)}${reason ? ` (${reason})` : ''} para novos agendamentos?`
-    )
-  ) {
-    return;
-  }
+async function handleUnblockDate(item, button) {
+  const isHoliday = item.origin === 'feriado';
+  const detail = isHoliday ? item.holidayName || item.reason : item.reason;
+  const message = isHoliday
+    ? `Desbloquear o feriado ${formatDateBR(item.date)}${
+        detail ? ` (${detail})` : ''
+      } para atendimentos de emergência? A data não será bloqueada automaticamente novamente.`
+    : `Desbloquear ${formatDateBR(item.date)}${
+        item.reason ? ` (${item.reason})` : ''
+      } para novos agendamentos?`;
+  if (!window.confirm(message)) return;
   showAlert(ui.blockedError, '');
-  setBusy(button, true, 'Removendo...');
+  setBusy(button, true, 'Desbloqueando...');
   try {
-    const data = await api(`/api/admin/schedule/blocked/${encodeURIComponent(date)}`, {
+    const data = await api(`/api/admin/schedule/blocked/${encodeURIComponent(item.date)}`, {
       method: 'DELETE',
     });
-    if (state.schedule) state.schedule.blockedDates = data.blockedDates;
-    renderBlockedDates(data.blockedDates);
-    showToast('Data desbloqueada.');
+    if (state.schedule) {
+      state.schedule.blockedDates = data.blockedDates;
+      state.schedule.holidayBlocks = data.holidayBlocks;
+    }
+    renderBlockedDates(data.blockedDates, data.holidayBlocks);
+    showToast(isHoliday ? 'Feriado desbloqueado para esta data.' : 'Data desbloqueada.');
   } catch (error) {
     handleAuthError(error, ui.blockedError);
     setBusy(button, false);
+  }
+}
+
+async function handleGoogleCalendarSync() {
+  showAlert(ui.googleCalendarError, '');
+  setBusy(ui.googleCalendarSyncBtn, true, 'Sincronizando...');
+  try {
+    const data = await api('/api/admin/schedule/google/sync', { method: 'POST' });
+    if (state.schedule) state.schedule.googleCalendar = data.googleCalendar;
+    renderGoogleCalendarStatus(data.googleCalendar);
+    const errorsText = Number(data.errors) > 0 ? `, ${data.errors} com falha` : '';
+    showToast(`${data.synced} evento(s) sincronizado(s)${errorsText}.`);
+  } catch (error) {
+    handleAuthError(error, ui.googleCalendarError);
+  } finally {
+    setBusy(ui.googleCalendarSyncBtn, false);
   }
 }
 
@@ -2768,6 +2872,9 @@ function cacheUiElements() {
   ui.blockedSubmit = document.getElementById('blocked-submit');
   ui.blockedError = document.getElementById('blocked-error');
   ui.blockedList = document.getElementById('blocked-list');
+  ui.googleCalendarStatus = document.getElementById('google-calendar-status');
+  ui.googleCalendarError = document.getElementById('google-calendar-error');
+  ui.googleCalendarSyncBtn = document.getElementById('google-calendar-sync-btn');
 
   ui.assignmentModal = document.getElementById('booking-assignment-modal');
   ui.assignmentTitle = document.getElementById('booking-assignment-title');
@@ -2880,6 +2987,9 @@ function bindEvents() {
   });
   ui.scheduleForm.addEventListener('submit', handleScheduleSubmit);
   ui.blockedForm.addEventListener('submit', handleBlockedSubmit);
+  if (ui.googleCalendarSyncBtn) {
+    ui.googleCalendarSyncBtn.addEventListener('click', handleGoogleCalendarSync);
+  }
 
   ui.assignmentForm.addEventListener('submit', handleAssignmentSubmit);
   ui.bookingPrice.addEventListener('input', updateAssignmentPreview);

@@ -10,7 +10,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="img/icons/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="img/icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="css/palette.min.css?v=20261230-4" />
-  <link rel="stylesheet" href="css/admin.min.css?v=20270102-2" />
+  <link rel="stylesheet" href="css/admin.min.css?v=20270102-3" />
 </head>
 <body class="admin-body">
   <header class="admin-topbar">
@@ -302,7 +302,10 @@
           <h3>Datas bloqueadas</h3>
           <p class="admin-muted">
             Ao bloquear uma data, ela deixa de aparecer como disponível para novos agendamentos.
-            Solicitações já registradas na data continuam visíveis no painel.
+            Solicitações já registradas na data continuam visíveis no painel. Feriados nacionais,
+            estaduais do RS e municipais de Alvorada/RS são bloqueados automaticamente; para
+            atender em uma emergência, desbloqueie o feriado — a data não será bloqueada
+            automaticamente de novo.
           </p>
 
           <form class="schedule-blocked-form" id="schedule-blocked-form">
@@ -312,13 +315,30 @@
             </div>
             <div class="admin-field">
               <label for="blocked-reason">Motivo (opcional)</label>
-              <input type="text" id="blocked-reason" maxlength="200" placeholder="Ex.: Feriado, folga da equipe" />
+              <input type="text" id="blocked-reason" maxlength="200" placeholder="Ex.: Folga da equipe" />
             </div>
             <button type="submit" class="btn-admin btn-admin-outline" id="blocked-submit">Bloquear data</button>
           </form>
 
           <p class="admin-alert admin-alert-error" id="blocked-error" role="alert" hidden></p>
           <div class="blocked-list" id="blocked-list"></div>
+        </div>
+
+        <div class="schedule-integration-section">
+          <h3>Google Agenda</h3>
+          <p class="admin-muted">
+            Espelha automaticamente as solicitações ativas no calendário de
+            <strong>ms.banhoetosa@gmail.com</strong>. Ao cancelar uma solicitação, o evento é
+            removido do Google Agenda. A integração é opcional e depende dos secrets configurados
+            no Worker (veja o README).
+          </p>
+          <div class="google-calendar-status" id="google-calendar-status">
+            <span class="admin-hint">Carregando status do Google Agenda...</span>
+          </div>
+          <p class="admin-alert admin-alert-error" id="google-calendar-error" role="alert" hidden></p>
+          <button type="button" class="btn-admin btn-admin-outline" id="google-calendar-sync-btn" hidden>
+            Sincronizar agendamentos agora
+          </button>
         </div>
       </section>
 
@@ -615,6 +635,6 @@
 
   <div class="admin-toast" id="admin-toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/admin.min.js?v=20270102-2"></script>
+  <script src="js/admin.min.js?v=20270102-3"></script>
 </body>
 </html>
