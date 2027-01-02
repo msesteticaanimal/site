@@ -85,10 +85,17 @@ Antes de publicar, rode `npm run check`, `npm run build:assets` e `npm test`. O 
   ser alterado quando todos os serviços têm preço fechado. Serviços "A consultar", "A partir de"
   ou Táxi Pet acima da última faixa de distância (“A consultar”) permitem valor manual, nunca
   abaixo do mínimo conhecido do catálogo. Os repasses somados também não podem ultrapassar o
-  valor final.
+  valor final após o desconto.
+- A solicitação aceita desconto em reais com nota opcional de promoção/voucher. O desconto é
+  aplicado sobre o valor dos serviços (que continua validado contra o catálogo), o valor final
+  líquido é o que entra no financeiro e na mensagem ao cliente.
+- Antes de concluir a solicitação, o botão **Alterar serviços** permite corrigir os serviços
+  escolhidos (por exemplo, porte ou combinação diferentes na chegada do pet). A alteração
+  recalcula o catálogo e as funções, limpa o valor final para revisão e preserva os responsáveis
+  das funções que continuam existindo. Em solicitações concluídas os serviços ficam bloqueados.
 - Para concluir uma solicitação é preciso informar o valor final e ao menos um responsável por
   função. Ao concluir, as funções e os valores de repasse ficam registrados e mudanças
-  posteriores não alteram o atendimento.
+  posteriores de responsáveis/valores não alteram os serviços nem o catálogo do atendimento.
 - O financeiro soma os atendimentos concluídos pela data da conclusão, no horário de Brasília, e
   exibe receita, repasses aos colaboradores e o **repasse para a loja** (receita menos repasses),
   tanto nos totais do período quanto por atendimento.

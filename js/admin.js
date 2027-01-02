@@ -13,6 +13,7 @@ const state = {
   bookingStatusFilter: 'todos',
   schedule: null,
   assignment: null,
+  bookingServices: null,
   finance: null,
   turnstileSiteKey: '',
   turnstileWidgetId: null,
@@ -101,6 +102,13 @@ function whatsAppUrl(number, message) {
   const digits = normalizeWhatsAppNumber(number);
   if (!digits) return '';
   return `https://wa.me/${digits}?text=${encodeURIComponent(message || '')}`;
+}
+
+function bookingTotalCents(booking) {
+  if (!booking) return null;
+  if (booking.totalCents !== undefined) return booking.totalCents;
+  if (booking.priceCents === null || booking.priceCents === undefined) return null;
+  return Math.max(0, Number(booking.priceCents) - (Number(booking.discountCents) || 0));
 }
 
 function bookingHasTaxi(booking) {
@@ -382,7 +390,13 @@ function showView(name) {
 }
 
 function getModals() {
-  return [ui.serviceModal, ui.collaboratorModal, ui.assignmentModal, ui.passwordModal];
+  return [
+    ui.serviceModal,
+    ui.collaboratorModal,
+    ui.assignmentModal,
+    ui.bookingServicesModal,
+    ui.passwordModal,
+  ];
 }
 
 function openModal(id) {
@@ -1852,10 +1866,26 @@ function createBookingItem(booking) {
   }
 
   const assignment = makeEl('div', 'booking-assignment');
+  const discountCents = Math.max(0, Number(booking.discountCents) || 0);
+  const totalCents = bookingTotalCents(booking);
+  if (discountCents > 0) {
+    addBookingInfo(
+      assignment,
+      'Valor dos serviços',
+      booking.priceCents === null || booking.priceCents === undefined
+        ? 'a definir'
+        : formatBRL(booking.priceCents)
+    );
+    addBookingInfo(
+      assignment,
+      'Desconto',
+      `${formatBRL(discountCents)}${booking.discountNote ? ` (${booking.discountNote})` : ''}`
+    );
+  }
   addBookingInfo(
     assignment,
     'Valor final',
-    booking.priceCents === null ? 'a definir' : formatBRL(booking.priceCents)
+    totalCents === null || totalCents === undefined ? 'a definir' : formatBRL(totalCents)
   );
   booking.assignments.forEach(({ role, collaborators }) => {
     const names = collaborators.map(({ name, amountCents }) => `${name} (${formatBRL(amountCents)})`);
@@ -1912,6 +1942,16 @@ function createBookingItem(booking) {
 
   statusRow.appendChild(statusLabel);
   statusRow.appendChild(statusSelect);
+  if (booking.status !== 'concluido' && booking.status !== 'cancelado') {
+    const servicesButton = makeEl(
+      'button',
+      'btn-admin btn-admin-outline btn-admin-sm',
+      'Alterar serviços'
+    );
+    servicesButton.type = 'button';
+    servicesButton.addEventListener('click', () => openBookingServicesModal(booking));
+    statusRow.appendChild(servicesButton);
+  }
   if (booking.status !== 'cancelado') {
     const assignButton = makeEl(
       'button',
@@ -2023,7 +2063,7 @@ function bookingPriceHintText(booking) {
   const pricing = booking.pricing;
   if (!pricing) return `Preço no catálogo: ${booking.servicePriceLabel || 'não informado'}`;
   if (!pricing.requiresManualPrice && pricing.catalogTotalCents !== null) {
-    return `Valor fechado pelo catálogo de serviços: ${formatBRL(pricing.catalogTotalCents)}.`;
+    return `Valor dos serviços fechado pelo catálogo: ${formatBRL(pricing.catalogTotalCents)}.`;
   }
   const minimum =
     pricing.minimumTotalCents > 0
@@ -2169,16 +2209,27 @@ function updateAssignmentPreview() {
   const { booking } = state.assignment;
   showAlert(ui.assignmentError, '');
   let priceCents = null;
+  let discountCents = 0;
+  let discountInvalid = false;
   try {
-    priceCents = parseMoneyToCents(ui.bookingPrice.value, 'Valor final');
+    priceCents = parseMoneyToCents(ui.bookingPrice.value, 'Valor dos serviços');
   } catch {
     // Valor ainda incompleto: a prévia volta quando ele for válido.
   }
+  try {
+    discountCents = ui.bookingDiscount.value.trim()
+      ? parseMoneyToCents(ui.bookingDiscount.value, 'Desconto')
+      : 0;
+  } catch {
+    discountInvalid = true;
+  }
+  const netPriceCents =
+    priceCents === null ? null : Math.max(0, priceCents - discountCents);
 
   let payoutsCents = 0;
   let missingRoleAmount = false;
   booking.rules.forEach((rule) => {
-    const totalCents = getRoleTotalCents(booking, rule, priceCents);
+    const totalCents = getRoleTotalCents(booking, rule, netPriceCents);
     if (rule.role !== 'motorista' && totalCents === null) missingRoleAmount = true;
 
     const checkboxes = getRoleCheckboxes(rule.role);
@@ -2201,18 +2252,30 @@ function updateAssignmentPreview() {
   });
 
   if (priceCents === null) {
-    ui.assignmentPreview.textContent = 'Informe o valor final para calcular os repasses.';
+    ui.assignmentPreview.textContent = 'Informe o valor dos serviços para calcular os repasses.';
+  } else if (discountInvalid) {
+    ui.assignmentPreview.textContent = 'Informe um desconto válido ou deixe o campo vazio.';
+  } else if (discountCents > priceCents) {
+    ui.assignmentPreview.textContent = `O desconto não pode ser maior que o valor dos serviços (${formatBRL(
+      priceCents
+    )}).`;
   } else if (missingRoleAmount) {
     ui.assignmentPreview.textContent =
       'Digite o valor do repasse de banhista/tosador para calcular a prévia.';
-  } else if (payoutsCents > priceCents) {
+  } else if (payoutsCents > netPriceCents) {
     ui.assignmentPreview.textContent = `Os repasses somam ${formatBRL(
       payoutsCents
-    )}, acima do valor final de ${formatBRL(priceCents)}.`;
+    )}, acima do valor final de ${formatBRL(netPriceCents)}.`;
   } else {
-    ui.assignmentPreview.textContent = `Repasses: ${formatBRL(payoutsCents)} • Fica para a loja: ${formatBRL(
-      priceCents - payoutsCents
-    )}`;
+    const discountText =
+      discountCents > 0
+        ? `Valor dos serviços: ${formatBRL(priceCents)} • Desconto: ${formatBRL(
+            discountCents
+          )} • Total a receber: ${formatBRL(netPriceCents)} • `
+        : '';
+    ui.assignmentPreview.textContent = `${discountText}Repasses: ${formatBRL(
+      payoutsCents
+    )} • Fica para a loja: ${formatBRL(netPriceCents - payoutsCents)}`;
   }
 }
 
@@ -2241,6 +2304,9 @@ async function openAssignmentModal(booking, { conclude = false } = {}) {
   ui.bookingPrice.readOnly = !manualPrice;
   ui.bookingPrice.classList.toggle('is-readonly', !manualPrice);
   ui.bookingPriceHint.textContent = bookingPriceHintText(booking);
+  ui.bookingDiscount.value =
+    Number(booking.discountCents) > 0 ? centsToInput(booking.discountCents) : '';
+  ui.bookingDiscountNote.value = booking.discountNote || '';
   ui.bookingRoles.replaceChildren(
     ...booking.rules.map((rule) => createRoleFieldset(booking, rule))
   );
@@ -2265,8 +2331,19 @@ async function handleAssignmentSubmit(event) {
   const collaborators = {};
   const roleAmounts = {};
   let priceCents;
+  let discountCents;
+  let discountNote;
   try {
-    priceCents = parseMoneyToCents(ui.bookingPrice.value, 'Valor final');
+    priceCents = parseMoneyToCents(ui.bookingPrice.value, 'Valor dos serviços');
+    discountCents = ui.bookingDiscount.value.trim()
+      ? parseMoneyToCents(ui.bookingDiscount.value, 'Desconto')
+      : 0;
+    if (discountCents > priceCents) {
+      throw new Error(
+        `O desconto não pode ser maior que o valor dos serviços (${formatBRL(priceCents)}).`
+      );
+    }
+    discountNote = ui.bookingDiscountNote.value.trim().slice(0, 120);
     booking.rules.forEach(({ role }) => {
       collaborators[role] = getRoleCheckboxes(role)
         .filter((checkbox) => checkbox.checked)
@@ -2296,7 +2373,7 @@ async function handleAssignmentSubmit(event) {
   try {
     let data = await api(`/api/admin/bookings/${booking.id}/assignment`, {
       method: 'PUT',
-      body: { priceCents, collaborators, roleAmounts },
+      body: { priceCents, discountCents, discountNote, collaborators, roleAmounts },
     });
     updateBooking(data.booking);
     if (conclude) {
@@ -2312,6 +2389,112 @@ async function handleAssignmentSubmit(event) {
     handleAuthError(error, ui.assignmentError);
   } finally {
     setBusy(ui.assignmentSaveBtn, false);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Alterar serviços da solicitação
+   -------------------------------------------------------------------------- */
+
+function bookingSpecies(booking) {
+  if (booking.petSpecies === 'gato') return 'gato';
+  if (booking.petSpecies === 'cao') return 'cao';
+  return /^\s*gato\b/i.test(booking.petType || '') ? 'gato' : 'cao';
+}
+
+async function openBookingServicesModal(booking) {
+  showAlert(ui.bookingsAlert, '');
+  if (booking.status === 'concluido' || booking.status === 'cancelado') return;
+
+  let services = [];
+  try {
+    const data = await api('/api/admin/services');
+    services = Array.isArray(data.services) ? data.services : [];
+    state.services = services;
+  } catch (error) {
+    handleAuthError(error, ui.bookingsAlert);
+    return;
+  }
+
+  const species = bookingSpecies(booking);
+  const available = services.filter(
+    (service) =>
+      service.active !== false &&
+      (service.isTaxi || service.species === 'ambos' || service.species === species)
+  );
+  const currentIds = new Set(
+    (Array.isArray(booking.services) ? booking.services : [])
+      .map((service) => Number(service.id))
+      .filter((id) => Number.isInteger(id) && id > 0)
+  );
+
+  state.bookingServices = { booking, services: available };
+  ui.bookingServicesTitle.textContent = `Alterar serviços — solicitação #${booking.id}`;
+  const when =
+    booking.bookingDate && booking.bookingTime
+      ? ` • ${formatDateBR(booking.bookingDate)} às ${booking.bookingTime}`
+      : '';
+  let summary = `${booking.petName} (${booking.petType}) • ${booking.tutorName}${when}`;
+  if ([...currentIds].some((id) => !available.some((service) => service.id === id))) {
+    summary += ' • O serviço atual está indisponível no catálogo; selecione um serviço ativo.';
+  }
+  ui.bookingServicesSummary.textContent = summary;
+
+  ui.bookingServicesList.replaceChildren();
+  if (!available.length) {
+    ui.bookingServicesList.appendChild(
+      makeEl('p', 'admin-muted', 'Nenhum serviço ativo compatível com a espécie deste pet.')
+    );
+  }
+  available.forEach((service) => {
+    const label = makeEl('label', 'admin-checkbox assignment-option booking-service-option');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.name = 'booking-service';
+    checkbox.value = String(service.id);
+    checkbox.checked = currentIds.has(service.id);
+    label.appendChild(checkbox);
+    const text = makeEl('span', 'booking-service-option-text');
+    text.appendChild(makeEl('span', '', service.name));
+    text.appendChild(
+      makeEl('span', 'booking-service-option-price', service.priceLabel || 'A consultar')
+    );
+    label.appendChild(text);
+    ui.bookingServicesList.appendChild(label);
+  });
+
+  showAlert(ui.bookingServicesError, '');
+  openModal('booking-services-modal');
+}
+
+async function handleBookingServicesSubmit(event) {
+  event.preventDefault();
+  showAlert(ui.bookingServicesError, '');
+  const context = state.bookingServices;
+  if (!context) return;
+
+  const serviceIds = Array.from(
+    ui.bookingServicesList.querySelectorAll('input[name="booking-service"]:checked')
+  ).map((input) => Number(input.value));
+  if (!serviceIds.length) {
+    showAlert(ui.bookingServicesError, 'Selecione ao menos um serviço.');
+    return;
+  }
+
+  setBusy(ui.bookingServicesSaveBtn, true, 'Salvando...');
+  try {
+    const data = await api(`/api/admin/bookings/${context.booking.id}/services`, {
+      method: 'PUT',
+      body: { serviceIds },
+    });
+    updateBooking(data.booking);
+    state.bookingServices = null;
+    closeModal('booking-services-modal');
+    showToast('Serviços atualizados. Revise o valor e os responsáveis.');
+  } catch (error) {
+    handleAuthError(error, ui.bookingServicesError);
+  } finally {
+    setBusy(ui.bookingServicesSaveBtn, false);
   }
 }
 
@@ -2463,10 +2646,17 @@ function renderFinance() {
                 (Number(booking.priceCents) || 0) -
                   bookingPayouts.reduce((sum, item) => sum + (Number(item.amountCents) || 0), 0)
               );
+        const discountCents = Number(booking.discountCents) || 0;
+        const serviceLabel =
+          discountCents > 0
+            ? `${booking.serviceName} • Desconto: ${formatBRL(discountCents)}${
+                booking.discountNote ? ` (${booking.discountNote})` : ''
+              }`
+            : booking.serviceName;
         return [
           formatDateTime(booking.completedAt),
           `#${booking.id} — ${booking.petName} (${booking.tutorName})`,
-          booking.serviceName,
+          serviceLabel,
           bookingPayouts
             .map(({ name, amountCents }) => `${name}: ${formatBRL(amountCents)}`)
             .join(' • ') || 'Sem responsável',
@@ -2585,11 +2775,21 @@ function cacheUiElements() {
   ui.assignmentSummary = document.getElementById('booking-assignment-summary');
   ui.bookingPrice = document.getElementById('booking-price');
   ui.bookingPriceHint = document.getElementById('booking-price-hint');
+  ui.bookingDiscount = document.getElementById('booking-discount');
+  ui.bookingDiscountNote = document.getElementById('booking-discount-note');
   ui.bookingServicesBreakdown = document.getElementById('booking-services-breakdown');
   ui.bookingRoles = document.getElementById('booking-roles');
   ui.assignmentPreview = document.getElementById('booking-assignment-preview');
   ui.assignmentError = document.getElementById('booking-assignment-error');
   ui.assignmentSaveBtn = document.getElementById('booking-assignment-save-btn');
+
+  ui.bookingServicesModal = document.getElementById('booking-services-modal');
+  ui.bookingServicesTitle = document.getElementById('booking-services-title');
+  ui.bookingServicesForm = document.getElementById('booking-services-form');
+  ui.bookingServicesSummary = document.getElementById('booking-services-summary');
+  ui.bookingServicesList = document.getElementById('booking-services-list');
+  ui.bookingServicesError = document.getElementById('booking-services-error');
+  ui.bookingServicesSaveBtn = document.getElementById('booking-services-save-btn');
 
   ui.financePeriod = document.getElementById('finance-period');
   ui.financeCustomForm = document.getElementById('finance-custom-form');
@@ -2683,6 +2883,8 @@ function bindEvents() {
 
   ui.assignmentForm.addEventListener('submit', handleAssignmentSubmit);
   ui.bookingPrice.addEventListener('input', updateAssignmentPreview);
+  ui.bookingDiscount.addEventListener('input', updateAssignmentPreview);
+  ui.bookingServicesForm.addEventListener('submit', handleBookingServicesSubmit);
   ui.bookingRoles.addEventListener('change', updateAssignmentPreview);
   ui.bookingRoles.addEventListener('input', (event) => {
     if (event.target && event.target.matches('[data-role-amount]')) {

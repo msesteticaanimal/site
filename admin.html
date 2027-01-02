@@ -10,7 +10,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="img/icons/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="img/icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="css/palette.min.css?v=20261230-4" />
-  <link rel="stylesheet" href="css/admin.min.css?v=20270102-1" />
+  <link rel="stylesheet" href="css/admin.min.css?v=20270102-2" />
 </head>
 <body class="admin-body">
   <header class="admin-topbar">
@@ -515,10 +515,23 @@
           <div class="booking-services-breakdown" id="booking-services-breakdown"></div>
         </div>
 
+        <div class="admin-form-grid">
+          <div class="admin-field">
+            <label for="booking-price">Valor dos serviços (R$) *</label>
+            <input type="text" id="booking-price" inputmode="decimal" required placeholder="Ex.: 89,90" />
+            <small class="admin-hint" id="booking-price-hint"></small>
+          </div>
+
+          <div class="admin-field">
+            <label for="booking-discount">Desconto (R$)</label>
+            <input type="text" id="booking-discount" inputmode="decimal" placeholder="Ex.: 10,00" />
+            <small class="admin-hint">Opcional. Promoção ou voucher descontado do valor dos serviços.</small>
+          </div>
+        </div>
+
         <div class="admin-field">
-          <label for="booking-price">Valor final (R$) *</label>
-          <input type="text" id="booking-price" inputmode="decimal" required placeholder="Ex.: 89,90" />
-          <small class="admin-hint" id="booking-price-hint"></small>
+          <label for="booking-discount-note">Promoção / voucher (opcional)</label>
+          <input type="text" id="booking-discount-note" maxlength="120" placeholder="Ex.: Voucher de aniversário" />
         </div>
 
         <div class="admin-form" id="booking-roles"></div>
@@ -535,6 +548,36 @@
         <div class="admin-form-actions">
           <button type="submit" class="btn-admin btn-admin-gold" id="booking-assignment-save-btn">Salvar</button>
           <button type="button" class="btn-admin btn-admin-ghost" id="booking-assignment-modal-cancel">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: alterar serviços da solicitação -->
+  <div class="admin-modal-backdrop" id="booking-services-modal" hidden>
+    <div class="admin-modal" role="dialog" aria-modal="true" aria-labelledby="booking-services-title">
+      <div class="admin-modal-header">
+        <h2 id="booking-services-title">Alterar serviços</h2>
+        <button type="button" class="admin-modal-close" id="booking-services-modal-close" aria-label="Fechar">×</button>
+      </div>
+
+      <form class="admin-form" id="booking-services-form">
+        <p class="admin-muted" id="booking-services-summary"></p>
+        <p class="admin-hint">
+          A alteração é permitida somente antes de concluir a solicitação. O valor final será limpo
+          para revisão e os responsáveis das funções mantidas serão preservados.
+        </p>
+
+        <div class="admin-field">
+          <span class="admin-field-label">Serviços disponíveis *</span>
+          <div class="assignment-list booking-services-options" id="booking-services-list"></div>
+        </div>
+
+        <p class="admin-alert admin-alert-error" id="booking-services-error" role="alert" hidden></p>
+
+        <div class="admin-form-actions">
+          <button type="submit" class="btn-admin btn-admin-gold" id="booking-services-save-btn">Salvar serviços</button>
+          <button type="button" class="btn-admin btn-admin-ghost" id="booking-services-modal-cancel">Cancelar</button>
         </div>
       </form>
     </div>
@@ -572,6 +615,6 @@
 
   <div class="admin-toast" id="admin-toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/admin.min.js?v=20261230-4"></script>
+  <script src="js/admin.min.js?v=20270102-2"></script>
 </body>
 </html>

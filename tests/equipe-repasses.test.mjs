@@ -403,6 +403,144 @@ test('valor final respeita o catálogo e banhista/tosador recebem repasse manual
   ]);
 });
 
+test('desconto é aplicado sobre o valor dos serviços e entra no financeiro', async () => {
+  const nina = await createCollaborator('Nina Desconto', ['banhista']);
+  const service = await createService('Desconto', ['banhista'], 'R$ 119,90');
+  const booking = await createBooking(service);
+  const payload = (extra) => ({
+    priceCents: 11990,
+    collaborators: { banhista: [nina.id] },
+    roleAmounts: { banhista: 5000 },
+    ...extra,
+  });
+
+  const wrongCatalog = await call('PUT', `/api/admin/bookings/${booking.id}/assignment`, payload({
+    priceCents: 12000,
+    discountCents: 1000,
+    discountNote: 'Voucher',
+  }));
+  assert.equal(wrongCatalog.status, 400);
+  assert.equal(wrongCatalog.code, 'CATALOG_PRICE_MISMATCH');
+
+  const tooHigh = await call('PUT', `/api/admin/bookings/${booking.id}/assignment`, payload({
+    discountCents: 12000,
+    discountNote: 'Voucher',
+  }));
+  assert.equal(tooHigh.status, 400);
+  assert.equal(tooHigh.code, 'DISCOUNT_TOO_HIGH');
+
+  const negative = await call(
+    'PUT',
+    `/api/admin/bookings/${booking.id}/assignment`,
+    payload({ discountCents: -100 })
+  );
+  assert.equal(negative.status, 400);
+
+  const overPayout = await call('PUT', `/api/admin/bookings/${booking.id}/assignment`, payload({
+    discountCents: 1990,
+    roleAmounts: { banhista: 10001 },
+  }));
+  assert.equal(overPayout.status, 400);
+  assert.match(overPayout.error, /acima do valor final/);
+
+  const saved = await ok(
+    'PUT',
+    `/api/admin/bookings/${booking.id}/assignment`,
+    payload({ discountCents: 1990, discountNote: 'Voucher ANIVERSARIO' })
+  );
+  assert.equal(saved.booking.priceCents, 11990);
+  assert.equal(saved.booking.discountCents, 1990);
+  assert.equal(saved.booking.discountNote, 'Voucher ANIVERSARIO');
+  assert.equal(saved.booking.totalCents, 10000);
+  assert.deepEqual(amounts(saved.booking), [['banhista', 'Nina Desconto:5000']]);
+
+  const awaiting = await setStatus(booking, 'aguardando_confirmacao');
+  assert.ok(awaiting.ok, awaiting.error);
+  assert.match(awaiting.booking.clientConfirmationMessage, /Valor dos serviços: R\$[\s\u00a0]*119,90/);
+  assert.match(
+    awaiting.booking.clientConfirmationMessage,
+    /Desconto: R\$[\s\u00a0]*19,90 \(Voucher ANIVERSARIO\)/
+  );
+  assert.match(awaiting.booking.clientConfirmationMessage, /Valor total: R\$[\s\u00a0]*100,00/);
+
+  const day = '2026-08-10';
+  await concludeAt(booking, `${day}T12:00:00.000Z`);
+  const report = await financeOn(day);
+  assert.equal(report.totals.revenueCents, 10000);
+  assert.equal(report.totals.storeCents, 5000);
+  assert.equal(report.bookings[0].priceCents, 10000);
+  assert.equal(report.bookings[0].servicePriceCents, 11990);
+  assert.equal(report.bookings[0].discountCents, 1990);
+  assert.equal(report.bookings[0].discountNote, 'Voucher ANIVERSARIO');
+});
+
+test('admin altera serviços antes de concluir e bloqueia depois', async () => {
+  const ana = await createCollaborator('Ana Serviço', ['banhista']);
+  const caio = await createCollaborator('Caio Serviço', ['tosador']);
+  const pequeno = await createService('Serviço Pequeno', ['banhista'], 'R$ 80,00');
+  const grande = await createService(
+    'Serviço Grande',
+    ['banhista', 'tosador'],
+    'R$ 150,00'
+  );
+  const booking = await createBooking(pequeno);
+  assert.ok(
+    (await assign(
+      booking,
+      8000,
+      { banhista: [ana.id] },
+      { banhista: 2000 }
+    )).ok
+  );
+
+  const taxiBlocked = await call('PUT', `/api/admin/bookings/${booking.id}/services`, {
+    serviceIds: [7],
+  });
+  assert.equal(taxiBlocked.status, 400);
+  assert.equal(taxiBlocked.code, 'TAXI_ROUTE_REQUIRED');
+
+  const changed = await ok('PUT', `/api/admin/bookings/${booking.id}/services`, {
+    serviceIds: [grande.id],
+  });
+  assert.equal(changed.booking.serviceId, grande.id);
+  assert.equal(changed.booking.serviceName, 'Serviço Grande');
+  assert.deepEqual(
+    changed.booking.services.map(({ id, name }) => [id, name]),
+    [[grande.id, 'Serviço Grande']]
+  );
+  assert.equal(changed.booking.pricing.catalogTotalCents, 15000);
+  assert.equal(changed.booking.priceCents, null);
+  assert.equal(changed.booking.totalCents, null);
+  const banhista = changed.booking.assignments.find(({ role }) => role === 'banhista');
+  const tosador = changed.booking.assignments.find(({ role }) => role === 'tosador');
+  assert.deepEqual(
+    banhista.collaborators.map(({ name, amountCents }) => [name, amountCents]),
+    [['Ana Serviço', 2000]]
+  );
+  assert.deepEqual(tosador.collaborators, []);
+
+  const saved = await ok('PUT', `/api/admin/bookings/${booking.id}/assignment`, {
+    priceCents: 15000,
+    discountCents: 500,
+    discountNote: 'Promo',
+    collaborators: { banhista: [ana.id], tosador: [caio.id] },
+    roleAmounts: { banhista: 4000, tosador: 3000 },
+  });
+  assert.equal(saved.booking.totalCents, 14500);
+  const concluded = await setStatus(booking, 'concluido');
+  assert.ok(concluded.ok, concluded.error);
+
+  const blocked = await call('PUT', `/api/admin/bookings/${booking.id}/services`, {
+    serviceIds: [pequeno.id],
+  });
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.code, 'BOOKING_SERVICES_LOCKED');
+  const listed = (await ok('GET', '/api/admin/bookings')).bookings.find(
+    ({ id }) => id === booking.id
+  );
+  assert.equal(listed.serviceId, grande.id);
+});
+
 test('vários responsáveis dividem o repasse sem perder centavos', async () => {
   const people = [];
   for (const name of ['P1', 'P2', 'P3']) people.push(await createCollaborator(name, ['banhista']));

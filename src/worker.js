@@ -524,13 +524,15 @@ function getTaxiPayoutCents(pricing, priceCents) {
   return servicesTotalCents ? 0 : priceCents;
 }
 
-function validateBookingPrice(pricing, priceCents) {
+function validateBookingPrice(pricing, priceCents, { discountCents = 0 } = {}) {
   if (!pricing) return;
+  const priceLabel =
+    discountCents > 0 ? 'O valor do serviço (antes do desconto)' : 'O valor final';
   if (!pricing.requiresManualPrice && pricing.catalogTotalCents !== null) {
     if (priceCents !== pricing.catalogTotalCents) {
       throw new HttpError(
         400,
-        `O valor final deve ser ${formatBRL(pricing.catalogTotalCents)}, conforme o catálogo de serviços.`,
+        `${priceLabel} deve ser ${formatBRL(pricing.catalogTotalCents)}, conforme o catálogo de serviços.`,
         'CATALOG_PRICE_MISMATCH'
       );
     }
@@ -539,7 +541,7 @@ function validateBookingPrice(pricing, priceCents) {
   if (priceCents < pricing.minimumTotalCents) {
     throw new HttpError(
       400,
-      `O valor final não pode ser menor que ${formatBRL(pricing.minimumTotalCents)}, conforme o catálogo de serviços.`,
+      `${priceLabel} não pode ser menor que ${formatBRL(pricing.minimumTotalCents)}, conforme o catálogo de serviços.`,
       'CATALOG_PRICE_MISMATCH'
     );
   }
@@ -2618,6 +2620,14 @@ function bookingServiceDescriptions(booking) {
     .join(' | ');
 }
 
+function bookingTotalCents(booking) {
+  if (!booking) return null;
+  if (booking.totalCents !== undefined) return booking.totalCents;
+  if (booking.priceCents === null || booking.priceCents === undefined) return null;
+  const discountCents = Math.max(0, Number(booking.discountCents) || 0);
+  return Math.max(0, Number(booking.priceCents) - discountCents);
+}
+
 function buildClientConfirmationWhatsAppMessage(booking) {
   const lines = [
     `Olá, ${booking.tutorName}! Aqui é da MS Estética Animal.`,
@@ -2634,8 +2644,15 @@ function buildClientConfirmationWhatsAppMessage(booking) {
   }
   const address = (booking.quote && booking.quote.resolvedAddress) || booking.address;
   if (address) lines.push(`• Endereço do Táxi Pet: ${address}`);
-  if (booking.priceCents !== null && booking.priceCents !== undefined) {
-    lines.push(`• Valor total: ${formatBRL(booking.priceCents)}`);
+  const discountCents = Math.max(0, Number(booking.discountCents) || 0);
+  if (discountCents > 0 && booking.priceCents !== null && booking.priceCents !== undefined) {
+    lines.push(`• Valor dos serviços: ${formatBRL(booking.priceCents)}`);
+    const note = booking.discountNote ? ` (${booking.discountNote})` : '';
+    lines.push(`• Desconto: ${formatBRL(discountCents)}${note}`);
+  }
+  const totalCents = bookingTotalCents(booking);
+  if (totalCents !== null && totalCents !== undefined) {
+    lines.push(`• Valor total: ${formatBRL(totalCents)}`);
   }
   if (booking.notes) lines.push(`• Observações: ${booking.notes}`);
   lines.push('', 'Por favor, confirme o serviço respondendo esta mensagem.');
@@ -2666,10 +2683,9 @@ function buildDriverDispatchWhatsAppMessage(booking) {
     }
   }
   if (booking.notes) lines.push(`• Observações: ${booking.notes}`);
+  const totalCents = bookingTotalCents(booking);
   const total =
-    booking.priceCents !== null && booking.priceCents !== undefined
-      ? formatBRL(booking.priceCents)
-      : 'A definir';
+    totalCents !== null && totalCents !== undefined ? formatBRL(totalCents) : 'A definir';
   lines.push(`• Valor total a ser cobrado por todo o serviço: ${total}`);
   lines.push('', 'Por favor, confirme o recebimento deste serviço.');
   return lines.join('\n');
@@ -3935,6 +3951,12 @@ function rowToBooking(
   }
 
   const concluded = row.status === 'concluido';
+  const discountCents = Math.max(0, Number(row.discount_cents) || 0);
+  const discountNote = row.discount_note || '';
+  const totalCents =
+    row.price_cents === null || row.price_cents === undefined
+      ? null
+      : Math.max(0, Number(row.price_cents) - discountCents);
   const baseRules = concluded
     ? recordedRules.length
       ? recordedRules
@@ -3984,11 +4006,11 @@ function rowToBooking(
 
   const assignments = rules.map((rule) => {
     let saved = savedByRole.get(rule.role) || [];
-    if (rule.role === 'motorista' && !concluded && row.price_cents !== null && saved.length) {
+    if (rule.role === 'motorista' && !concluded && totalCents !== null && saved.length) {
       // Em solicitações abertas, o motorista recebe sempre 100% do Táxi Pet.
-      const totalCents = getTaxiPayoutCents(pricing, row.price_cents);
-      const share = Math.floor(totalCents / saved.length);
-      const remainder = totalCents % saved.length;
+      const taxiTotalCents = getTaxiPayoutCents(pricing, totalCents);
+      const share = Math.floor(taxiTotalCents / saved.length);
+      const remainder = taxiTotalCents % saved.length;
       saved = saved.map((item, index) => ({
         ...item,
         amountCents: share + (index < remainder ? 1 : 0),
@@ -4031,6 +4053,9 @@ function rowToBooking(
     estimatedPriceCents: row.estimated_price_cents,
     servicePriceLabel: row.service_price_label,
     priceCents: row.price_cents,
+    discountCents,
+    discountNote,
+    totalCents,
     pricing: pricingSummary(pricing),
     rules,
     assignments,
@@ -4074,8 +4099,24 @@ async function handleAdminBookingAssignment(request, env, url, id) {
   }
 
   const body = await readJsonBody(request);
-  const priceCents = parseCents(body.priceCents, 'Valor final');
-  validateBookingPrice(booking.pricing, priceCents);
+  const priceCents = parseCents(body.priceCents, 'Valor dos serviços');
+  const discountCents =
+    body.discountCents === undefined || body.discountCents === null || body.discountCents === ''
+      ? 0
+      : parseCents(body.discountCents, 'Desconto');
+  validateBookingPrice(booking.pricing, priceCents, { discountCents });
+  if (discountCents > priceCents) {
+    throw new HttpError(
+      400,
+      `O desconto não pode ser maior que o valor dos serviços (${formatBRL(priceCents)}).`,
+      'DISCOUNT_TOO_HIGH'
+    );
+  }
+  const discountNote =
+    discountCents > 0
+      ? cleanText(body.discountNote, 'Promoção / voucher', { max: 120 })
+      : '';
+  const totalCents = priceCents - discountCents;
   const team = new Map(
     (await listCollaborators(env)).map((collaborator) => [collaborator.id, collaborator])
   );
@@ -4093,7 +4134,7 @@ async function handleAdminBookingAssignment(request, env, url, id) {
       throw new HttpError(400, `Selecione ao menos um responsável: ${ROLE_LABELS[role]}.`);
     }
     if (role === 'motorista') {
-      roleTotals.set(role, getTaxiPayoutCents(booking.pricing, priceCents));
+      roleTotals.set(role, getTaxiPayoutCents(booking.pricing, totalCents));
     } else {
       const rawAmount = rawRoleAmounts[role];
       if (rawAmount === undefined || rawAmount === null || rawAmount === '') {
@@ -4124,15 +4165,150 @@ async function handleAdminBookingAssignment(request, env, url, id) {
   }
 
   const assignments = computeAssignments(roleTotals, booking.rules, collaboratorsByRole);
-  assertPayoutsFitPrice(priceCents, assignments);
+  assertPayoutsFitPrice(totalCents, assignments);
   await env.DB.batch([
     ...assignmentStatements(env, id, assignments),
-    env.DB.prepare('UPDATE bookings SET price_cents = ?, updated_at = ? WHERE id = ?').bind(
-      priceCents,
-      nowIso(),
+    env.DB.prepare(
+      `UPDATE bookings
+          SET price_cents = ?, discount_cents = ?, discount_note = ?, updated_at = ?
+        WHERE id = ?`
+    ).bind(priceCents, discountCents, discountNote, nowIso(), id),
+  ]);
+  return json({ ok: true, booking: await getBooking(env, id) });
+}
+
+async function handleAdminBookingServices(request, env, url, id) {
+  assertSameOrigin(request, url);
+  const booking = await getBooking(env, id);
+  if (booking.status === 'concluido') {
+    throw new HttpError(
+      409,
+      'Solicitação concluída não pode ter os serviços alterados. Reabra a solicitação antes de editar.',
+      'BOOKING_SERVICES_LOCKED'
+    );
+  }
+  if (booking.status === 'cancelado') {
+    throw new HttpError(
+      400,
+      'Reabra a solicitação cancelada antes de alterar os serviços.'
+    );
+  }
+
+  const body = await readJsonBody(request);
+  const rawIds = Array.isArray(body.serviceIds) ? body.serviceIds : [];
+  if (!rawIds.length) throw new HttpError(400, 'Selecione ao menos um serviço.');
+  if (rawIds.length > 8) throw new HttpError(400, 'Selecione no máximo 8 serviços.');
+  const serviceIds = [];
+  for (const rawId of rawIds) {
+    const serviceId = Number(rawId);
+    if (!Number.isInteger(serviceId) || serviceId <= 0) {
+      throw new HttpError(400, 'Serviço inválido.');
+    }
+    if (!serviceIds.includes(serviceId)) serviceIds.push(serviceId);
+  }
+
+  const [serviceRows, roleRows, collaboratorRows] = await env.DB.batch([
+    env.DB.prepare(
+      'SELECT * FROM services WHERE active = 1 AND id IN (SELECT value FROM json_each(?))'
+    ).bind(JSON.stringify(serviceIds)),
+    env.DB.prepare(
+      'SELECT * FROM service_roles WHERE service_id IN (SELECT value FROM json_each(?))'
+    ).bind(JSON.stringify(serviceIds)),
+    env.DB.prepare(
+      `SELECT role, collaborator_id, amount_cents
+         FROM booking_collaborators
+        WHERE booking_id = ?`
+    ).bind(id),
+  ]);
+  const serviceById = new Map(
+    (serviceRows.results || []).map((row) => [row.id, rowToService(row, false)])
+  );
+  if (serviceIds.some((serviceId) => !serviceById.has(serviceId))) {
+    throw new HttpError(
+      400,
+      'Um dos serviços selecionados não está disponível. Atualize a página e tente novamente.'
+    );
+  }
+  const services = serviceIds.map((serviceId) => serviceById.get(serviceId));
+  const species = booking.petSpecies || speciesFromPetType(booking.petType);
+  const incompatible = services.find((service) => !serviceSupportsSpecies(service, species));
+  if (incompatible) {
+    throw new HttpError(
+      400,
+      `O serviço “${incompatible.name}” não está disponível para ${SPECIES_LABELS[species].toLowerCase()}.`,
+      'SERVICE_SPECIES_MISMATCH'
+    );
+  }
+  const hasTaxi = services.some((service) => service.isTaxi);
+  const hadTaxi = Boolean(booking.pricing && booking.pricing.hasTaxi);
+  if (hasTaxi && !hadTaxi && !booking.quote) {
+    throw new HttpError(
+      400,
+      'Para incluir o Táxi Pet, a solicitação precisa ter um endereço e uma rota calculados.',
+      'TAXI_ROUTE_REQUIRED'
+    );
+  }
+
+  const newRules = normalizeRecordedRules(mergeRulesByRole(roleRows.results || []));
+  if (!newRules.length) {
+    throw new HttpError(400, 'Os serviços selecionados não têm funções configuradas.');
+  }
+  const newRoles = new Set(newRules.map((rule) => rule.role));
+  const retainedCollaborators = (collaboratorRows.results || []).filter((row) =>
+    newRoles.has(row.role)
+  );
+  const now = nowIso();
+  const keepTaxi = hasTaxi;
+  const statements = [
+    env.DB.prepare('DELETE FROM booking_services WHERE booking_id = ?').bind(id),
+    ...services.map((service, index) =>
+      env.DB.prepare(
+        `INSERT INTO booking_services
+           (booking_id, service_id, service_name, category_label, price_label, position)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(
+        id,
+        service.id,
+        service.name,
+        service.categoryLabel || '',
+        service.priceLabel || '',
+        index + 1
+      )
+    ),
+    env.DB.prepare('DELETE FROM booking_collaborators WHERE booking_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM booking_roles WHERE booking_id = ?').bind(id),
+    ...newRules.map((rule) =>
+      env.DB.prepare(
+        `INSERT INTO booking_roles (booking_id, role, commission_type, commission_value)
+         VALUES (?, ?, ?, ?)`
+      ).bind(id, rule.role, rule.commissionType, rule.commissionValue)
+    ),
+    ...retainedCollaborators.map((row) =>
+      env.DB.prepare(
+        `INSERT INTO booking_collaborators (booking_id, role, collaborator_id, amount_cents)
+         VALUES (?, ?, ?, ?)`
+      ).bind(id, row.role, row.collaborator_id, row.amount_cents)
+    ),
+    env.DB.prepare(
+      `UPDATE bookings
+          SET service_id = ?, service_name = ?, price_cents = NULL,
+              address = ?, distance_km = ?, billed_distance_km = ?, duration_min = ?,
+              estimated_price_cents = ?, quote_json = ?, updated_at = ?
+        WHERE id = ?`
+    ).bind(
+      services[0].id,
+      services.map((service) => service.name).join(' + '),
+      keepTaxi ? booking.address || '' : '',
+      keepTaxi ? booking.distanceKm ?? null : null,
+      keepTaxi ? booking.billedDistanceKm ?? null : null,
+      keepTaxi ? booking.durationMin ?? null : null,
+      keepTaxi ? booking.estimatedPriceCents ?? null : null,
+      keepTaxi && booking.quote ? JSON.stringify(booking.quote) : null,
+      now,
       id
     ),
-  ]);
+  ];
+  await env.DB.batch(statements);
   return json({ ok: true, booking: await getBooking(env, id) });
 }
 
@@ -4166,6 +4342,11 @@ async function handleAdminBookings(request, env, url) {
     return await handleAdminBookingAssignment(request, env, url, Number(assignmentMatch[1]));
   }
 
+  const servicesMatch = path.match(/^\/api\/admin\/bookings\/(\d+)\/services$/);
+  if (servicesMatch && method === 'PUT') {
+    return await handleAdminBookingServices(request, env, url, Number(servicesMatch[1]));
+  }
+
   const match = path.match(/^\/api\/admin\/bookings\/(\d+)$/);
   if (match && (method === 'PATCH' || method === 'PUT')) {
     assertSameOrigin(request, url);
@@ -4194,7 +4375,7 @@ async function handleAdminBookings(request, env, url) {
           'ASSIGNMENT_REQUIRED'
         );
       }
-      assertPayoutsFitPrice(booking.priceCents, booking.assignments);
+      assertPayoutsFitPrice(booking.totalCents ?? booking.priceCents, booking.assignments);
       completedAt = now;
       statements.push(...assignmentStatements(env, id, booking.assignments));
     }
@@ -4236,7 +4417,8 @@ async function handleAdminFinance(request, env, url) {
   const collaborators = new Map();
 
   const bookings = (await rowsToBookings(env, rows.results)).map((booking) => {
-    const priceCents = booking.priceCents ?? booking.estimatedPriceCents ?? 0;
+    const servicePriceCents = booking.priceCents ?? booking.estimatedPriceCents ?? 0;
+    const priceCents = booking.totalCents ?? servicePriceCents;
     const payouts = new Map();
     let bookingPayoutsCents = 0;
     for (const { role, collaborators: responsible } of booking.assignments) {
@@ -4273,7 +4455,10 @@ async function handleAdminFinance(request, env, url) {
       tutorName: booking.tutorName,
       petName: booking.petName,
       serviceName: booking.serviceName,
+      servicePriceCents,
       priceCents,
+      discountCents: Number(booking.discountCents) || 0,
+      discountNote: booking.discountNote || '',
       payoutsCents: bookingPayoutsCents,
       storeCents,
       payouts: [...payouts.values()],

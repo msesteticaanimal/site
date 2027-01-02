@@ -886,6 +886,29 @@ body {
   color: var(--color-gold-champagne);
 }
 
+.booking-service-option {
+  align-items: flex-start;
+}
+
+.booking-service-option input {
+  margin-top: 2px;
+}
+
+.booking-service-option-text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.booking-service-option-price {
+  font-weight: 600;
+  color: var(--color-gold-champagne);
+  white-space: nowrap;
+}
+
 .assignment-preview {
   margin: 0;
   font-size: 0.86rem;
