@@ -956,7 +956,10 @@ async function verifyAgendaChallenge(env, challengeId, challengeAnswer) {
 }
 
 function isTurnstileEnabled(env) {
-  return Boolean(env.TURNSTILE_SECRET_KEY && env.TURNSTILE_SITE_KEY);
+  const flag = String(env.TURNSTILE_ENABLED || '').trim().toLowerCase();
+  return Boolean(
+    (flag === 'true' || flag === '1') && env.TURNSTILE_SECRET_KEY && env.TURNSTILE_SITE_KEY
+  );
 }
 
 async function verifyTurnstile(env, request, token) {

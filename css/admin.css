@@ -1120,6 +1120,10 @@ body {
   min-height: 65px;
 }
 
+.admin-turnstile[hidden] {
+  display: none;
+}
+
 .admin-2fa-setup {
   display: flex;
   flex-direction: column;

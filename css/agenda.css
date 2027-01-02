@@ -791,6 +791,10 @@ body.agenda-page {
   min-height: 65px;
 }
 
+#turnstile-container[hidden] {
+  display: none;
+}
+
 /* Lateral */
 .agenda-aside {
   display: flex;

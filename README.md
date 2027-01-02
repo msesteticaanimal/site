@@ -170,11 +170,13 @@ Antes de publicar, rode `npm run check`, `npm run build:assets` e `npm test`. O 
   OTP por IP e 3 por telefone a cada 15 minutos, 30 verificações de OTP por IP e 10 por telefone
   a cada 15 minutos, 30 cotações de Táxi Pet por IP a cada 15 minutos e 120 desafios por IP a
   cada 10 minutos.
-- Cloudflare Turnstile é opcional: para ativar, configure os secrets/variáveis
-  `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY` no Worker. Com ambos definidos, a verificação é
-  exigida no agendamento da agenda, na solicitação de OTP e no login administrativo. Sem as
-  chaves, a verificação não é exibida e a proteção padrão (honeypot + PoW + limites) continua
-  ativa. Não grave essas chaves no repositório.
+- Cloudflare Turnstile é opcional e fica desativado por padrão. Para ativar, configure
+  `TURNSTILE_ENABLED=true`, `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY` no Worker. Com a
+  ativação explícita, a verificação é exigida no agendamento da agenda, na solicitação de OTP e
+  no login administrativo. Desativado (ou sem as três variáveis), a verificação não é exibida e
+  a proteção padrão (honeypot + PoW + OTP/2FA + limites) continua ativa. Se o widget apresentar
+  erro 600010 no navegador, mantenha-o desativado ou revise o widget/hostnames no painel da
+  Cloudflare antes de reativar. Não grave essas chaves no repositório.
 - Recomenda-se complementar com regras de rate limiting/WAF no Cloudflare para `/api/*` e
   `/admin`, além do bloqueio já feito no Worker.
 

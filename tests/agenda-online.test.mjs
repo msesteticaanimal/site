@@ -1080,9 +1080,29 @@ test('limite por telefone e por IP bloqueiam excesso de tentativas', async () =>
   assert.equal(blockedIp.code, 'RATE_LIMITED');
 });
 
-test('Turnstile opcional exige token quando configurado', async () => {
+test('Turnstile permanece desativado sem TURNSTILE_ENABLED=true', async () => {
   const env = {
     DB: db,
+    TURNSTILE_SITE_KEY: 'site-key-teste',
+    TURNSTILE_SECRET_KEY: 'secret-key-teste',
+  };
+  const config = await ok('GET', '/api/agenda/config', undefined, { env });
+  assert.equal(config.turnstileSiteKey, '');
+
+  const login = await call(
+    'POST',
+    '/api/admin/login',
+    { email: 'admin-sem-turnstile@agenda.test', password: 'senha-errada' },
+    { env }
+  );
+  assert.equal(login.status, 401);
+  assert.equal(login.code, 'INVALID_CREDENTIALS');
+});
+
+test('Turnstile opcional exige token quando ativado explicitamente', async () => {
+  const env = {
+    DB: db,
+    TURNSTILE_ENABLED: 'true',
     TURNSTILE_SITE_KEY: 'site-key-teste',
     TURNSTILE_SECRET_KEY: 'secret-key-teste',
   };
@@ -1138,6 +1158,7 @@ test('Turnstile opcional exige token quando configurado', async () => {
 test('Turnstile válido libera o agendamento após verificação no siteverify', async () => {
   const env = {
     DB: db,
+    TURNSTILE_ENABLED: 'true',
     TURNSTILE_SITE_KEY: 'site-key-teste',
     TURNSTILE_SECRET_KEY: 'secret-key-teste',
   };
