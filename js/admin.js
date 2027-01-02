@@ -1927,7 +1927,7 @@ function createBookingItem(booking) {
 
   if (booking.address || booking.quote) {
     const taxi = makeEl('div', 'booking-taxi');
-    const address = (booking.quote && booking.quote.resolvedAddress) || booking.address;
+    const address = booking.address || (booking.quote && booking.quote.resolvedAddress);
     taxi.appendChild(makeEl('strong', '', 'Táxi Pet — endereço: '));
     taxi.appendChild(document.createTextNode(address || '—'));
     taxi.appendChild(document.createElement('br'));

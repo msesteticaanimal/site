@@ -1127,10 +1127,11 @@
       )} km — a equipe confirmará se será possível atender.`;
       el.appendChild(warning);
     }
-    if (quote.resolvedAddress) {
+    const typedAddress = quote.address || state.quoteAddress;
+    if (typedAddress) {
       const resolved = document.createElement('div');
       resolved.className = 'taxi-quote-resolved';
-      resolved.textContent = `Endereço localizado: ${quote.resolvedAddress}`;
+      resolved.textContent = `Endereço informado: ${typedAddress}`;
       el.appendChild(resolved);
     }
     if (quote.priceNote) {

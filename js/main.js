@@ -465,9 +465,9 @@ function renderQuote(quote) {
     );
   }
 
-  if (quote.resolvedAddress) {
+  if (quote.address) {
     quoteEl.appendChild(
-      makeElement('div', 'taxi-quote-resolved', `Endereço localizado: ${quote.resolvedAddress}`)
+      makeElement('div', 'taxi-quote-resolved', `Endereço informado: ${quote.address}`)
     );
   }
   if (quote.priceNote) {

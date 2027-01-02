@@ -1984,3 +1984,73 @@ test('Google Agenda é opcional e sincroniza criação, edição, cancelamento e
     globalThis.fetch = originalFetch;
   }
 });
+
+test('mensagens e painel usam o endereço informado pelo cliente, não o retorno do mapa', async () => {
+  const typedAddress =
+    'Rua Vereador Serapião Goulart, 282 apto 402, Bela Vista, Alvorada/RS, CEP 94810-740';
+  const resolvedAddress =
+    'Rua Vereador Serapião Goulart, Intersul, Alvorada, Rio Grande do Sul, Região Sul, 94810-752, Brasil';
+  await db.batch([
+    db
+      .prepare(
+        `INSERT OR REPLACE INTO geo_cache (query_key, query_text, lat, lng, display_name)
+         VALUES (?, ?, -30.0151446, -51.0893687, ?)`
+      )
+      .bind(sha256(typedAddress.toLowerCase()), typedAddress, resolvedAddress),
+    db.prepare(
+      `INSERT OR REPLACE INTO route_cache
+         (route_key, origin_lat, origin_lng, dest_lat, dest_lng, distance_m, duration_s)
+       VALUES ('-29.99717,-51.07232;-30.01514,-51.08937', -29.99717, -51.07232, -30.01514, -51.08937, 2500, 480)`
+    ),
+  ]);
+
+  const date = await findOpenDate(2);
+  const availability = await ok('GET', `/api/agenda/availability?date=${date}`);
+  const time = availability.slots[0].time;
+  const created = await createAgendaBooking({
+    date,
+    time,
+    phone: '(51) 95555-0301',
+    petName: 'Endereço Pet',
+    serviceIds: [8, 7],
+    address: typedAddress,
+  });
+  assert.equal(created.status, 201, created.error);
+  const booking = created.booking;
+  assert.equal(booking.address, typedAddress);
+  assert.equal(booking.quote.resolvedAddress, resolvedAddress);
+  assert.equal(booking.quote.address, typedAddress);
+  assert.ok(created.whatsappMessage.includes(`Endereço: ${typedAddress}`));
+  assert.ok(created.whatsappMessage.includes('282 apto 402'));
+  assert.equal(created.whatsappMessage.includes('Intersul'), false);
+  assert.equal(created.whatsappMessage.includes('94810-752'), false);
+
+  const clientRow = await db
+    .prepare('SELECT address FROM clients WHERE phone_normalized = ?')
+    .bind('5551955550301')
+    .first();
+  assert.equal(clientRow.address, typedAddress);
+
+  const awaiting = await ok(
+    'PATCH',
+    `/api/admin/bookings/${booking.id}`,
+    { status: 'aguardando_confirmacao' },
+    { authenticated: true }
+  );
+  assert.ok(awaiting.booking.clientConfirmationMessage.includes(`Endereço do Táxi Pet: ${typedAddress}`));
+  assert.equal(awaiting.booking.clientConfirmationMessage.includes('Intersul'), false);
+
+  const confirmed = await ok(
+    'PATCH',
+    `/api/admin/bookings/${booking.id}`,
+    { status: 'confirmado' },
+    { authenticated: true }
+  );
+  assert.ok(confirmed.booking.driverDispatchMessage.includes(`Endereço: ${typedAddress}`));
+  assert.equal(confirmed.booking.driverDispatchMessage.includes('Intersul'), false);
+
+  const listed = await ok('GET', '/api/admin/bookings', undefined, { authenticated: true });
+  const adminBooking = listed.bookings.find((item) => item.id === booking.id);
+  assert.equal(adminBooking.address, typedAddress);
+  assert.equal(adminBooking.quote.resolvedAddress, resolvedAddress);
+});

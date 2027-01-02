@@ -2718,6 +2718,15 @@ async function handleAgendaChallenge(request, env, url) {
   return json({ ok: true, challenge });
 }
 
+function bookingTaxiAddress(booking) {
+  if (!booking) return '';
+  const typed = String(
+    booking.address || (booking.quote && booking.quote.address) || ''
+  ).trim();
+  if (typed) return typed;
+  return String((booking.quote && booking.quote.resolvedAddress) || '').trim();
+}
+
 function buildBookingWhatsAppMessage(booking) {
   const lines = [
     'Olá, MS Estética Animal! Gostaria de solicitar um agendamento:',
@@ -2754,7 +2763,7 @@ function buildBookingWhatsAppMessage(booking) {
 
   if (booking.quote) {
     const quote = booking.quote;
-    lines.push(`• Táxi Pet — Endereço: ${quote.resolvedAddress || booking.address}`);
+    lines.push(`• Táxi Pet — Endereço: ${bookingTaxiAddress(booking)}`);
     const billedText = quote.roundTrip
       ? ` | Distância ida e volta: ${formatKm(quote.billedDistanceKm)} km`
       : '';
@@ -2836,7 +2845,7 @@ function buildClientConfirmationWhatsAppMessage(booking) {
   } else if (booking.preferredPeriod) {
     lines.push(`• Dia/Turno preferido: ${booking.preferredPeriod}`);
   }
-  const address = (booking.quote && booking.quote.resolvedAddress) || booking.address;
+  const address = bookingTaxiAddress(booking);
   if (address) lines.push(`• Endereço do Táxi Pet: ${address}`);
   const discountCents = Math.max(0, Number(booking.discountCents) || 0);
   if (discountCents > 0 && booking.priceCents !== null && booking.priceCents !== undefined) {
@@ -2854,7 +2863,7 @@ function buildClientConfirmationWhatsAppMessage(booking) {
 }
 
 function buildDriverDispatchWhatsAppMessage(booking) {
-  const address = (booking.quote && booking.quote.resolvedAddress) || booking.address || '—';
+  const address = bookingTaxiAddress(booking) || '—';
   const lines = [
     'Olá! Novo serviço de Táxi Pet na MS Estética Animal.',
     `• Solicitação nº ${booking.id}`,
@@ -3100,7 +3109,7 @@ function buildGoogleCalendarEventPayload(booking, slotMinutes = 60) {
     `Serviço(s): ${serviceNames}`,
     `Data/horário: ${formatDateBR(booking.bookingDate)} às ${booking.bookingTime}`,
   ];
-  const address = (booking.quote && booking.quote.resolvedAddress) || booking.address;
+  const address = bookingTaxiAddress(booking);
   if (address) lines.push(`Endereço do Táxi Pet: ${address}`);
   if (booking.notes) lines.push(`Observações: ${booking.notes}`);
   const totalCents = bookingTotalCents(booking);
