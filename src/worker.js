@@ -2086,6 +2086,73 @@ async function handleTaxiQuote(request, env) {
   return json({ ok: true, quote });
 }
 
+async function handleCepLookup(request, env, url) {
+  assertSameOrigin(request, url);
+  await enforceRateLimit(
+    env,
+    `agenda:cep:${clientIp(request)}`,
+    60,
+    OTP_RATE_LIMIT_WINDOW_MS,
+    'Muitas consultas de CEP. Aguarde alguns minutos e tente novamente.'
+  );
+  const cep = String(url.searchParams.get('cep') || '').replace(/\D/g, '');
+  if (cep.length !== 8) {
+    throw new HttpError(400, 'Informe um CEP válido com 8 dígitos.', 'INVALID_CEP');
+  }
+
+  let data;
+  try {
+    data = await fetchJsonWithTimeout(
+      `https://viacep.com.br/ws/${cep}/json/`,
+      {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': GEO_USER_AGENT,
+        },
+      },
+      8000
+    );
+  } catch (error) {
+    console.error('Falha ao consultar ViaCEP:', error);
+    throw new HttpError(
+      502,
+      'Não foi possível consultar o CEP agora. Preencha o endereço manualmente.',
+      'CEP_UPSTREAM'
+    );
+  }
+
+  if (!data || data.erro) {
+    throw new HttpError(
+      404,
+      'CEP não encontrado. Confira os números e tente novamente.',
+      'CEP_NOT_FOUND'
+    );
+  }
+
+  const street = String(data.logradouro || '').trim().slice(0, 150);
+  const neighborhood = String(data.bairro || '').trim().slice(0, 100);
+  const city = String(data.localidade || '').trim().slice(0, 100);
+  const state = String(data.uf || '').trim().toUpperCase().slice(0, 2);
+  if (!city || !state) {
+    throw new HttpError(
+      502,
+      'Resposta inválida do serviço de CEP. Preencha o endereço manualmente.',
+      'CEP_INVALID'
+    );
+  }
+
+  return json({
+    ok: true,
+    address: {
+      cep: `${cep.slice(0, 5)}-${cep.slice(5)}`,
+      street,
+      neighborhood,
+      city,
+      state,
+    },
+  });
+}
+
 async function handleAgendaConfig(request, env) {
   await enforceRateLimit(
     env,
@@ -4241,6 +4308,7 @@ async function handleApi(request, env, url) {
       return await handlePublicServices(request, env, url);
     }
     if (path === '/api/taxi/quote' && method === 'POST') return await handleTaxiQuote(request, env);
+    if (path === '/api/cep' && method === 'GET') return await handleCepLookup(request, env, url);
     if (path === '/api/bookings') {
       throw new HttpError(
         410,

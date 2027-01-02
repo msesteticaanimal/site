@@ -20,14 +20,19 @@
   const SPECIES_LABELS = { cao: 'Cão', gato: 'Gato' };
   const SERVICE_SPECIES_LABELS = { cao: 'Cães', gato: 'Gatos', ambos: 'Cães e gatos' };
   const SIZE_LABELS = { P: 'Pequeno', M: 'Médio', G: 'Grande' };
+  const ADDRESS_FIELD_IDS = [
+    'cep',
+    'address-street',
+    'address-number',
+    'address-neighborhood',
+    'address-city',
+  ];
 
   const state = {
     config: null,
     services: [],
+    servicesError: '',
     selectedServices: new Map(),
-    comboOpen: false,
-    comboActiveIndex: 0,
-    filteredServices: [],
     days: [],
     maxDate: '',
     nextDaysFrom: '',
@@ -45,6 +50,10 @@
     otpCooldownUntil: 0,
     autoName: '',
     autoAddress: '',
+    autoAddressFields: null,
+    cepTimer: null,
+    cepRequestId: 0,
+    cepLookupDigits: '',
     petNameEdited: false,
     petGuardTimers: [],
     registeredPets: [],
@@ -74,14 +83,6 @@
       .replace('.', ',')
       .replace(/,00$/, '')
       .replace(/(,\d)0$/, '$1');
-  }
-
-  function normalizeText(value) {
-    return String(value || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .trim();
   }
 
   function todayLocalIso() {
@@ -320,9 +321,99 @@
     );
   }
 
+  function cepDigits(value) {
+    return String(value || '').replace(/\D/g, '').slice(0, 8);
+  }
+
+  function formatCep(value) {
+    const digits = cepDigits(value);
+    if (digits.length <= 5) return digits;
+    return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+  }
+
+  function addressFieldValues() {
+    return {
+      cep: $('cep').value,
+      street: $('address-street').value,
+      number: $('address-number').value,
+      neighborhood: $('address-neighborhood').value,
+      city: $('address-city').value,
+    };
+  }
+
+  function setAddressFieldValues(values) {
+    $('cep').value = values.cep || '';
+    $('address-street').value = values.street || '';
+    $('address-number').value = values.number || '';
+    $('address-neighborhood').value = values.neighborhood || '';
+    $('address-city').value = values.city || '';
+  }
+
+  function hasAnyAddressValue() {
+    return Object.values(addressFieldValues()).some((value) => String(value || '').trim());
+  }
+
+  function addressMatchesAuto() {
+    if (!state.autoAddressFields) return false;
+    const current = addressFieldValues();
+    return Object.keys(current).every((key) => current[key] === state.autoAddressFields[key]);
+  }
+
+  function parseStoredAddress(raw) {
+    let text = String(raw || '').trim();
+    if (!text) return null;
+
+    let cep = '';
+    const cepMatch = text.match(/(?:,\s*)?(?:cep\s*:?\s*)?(\d{5}-?\d{3})\s*$/i);
+    if (cepMatch) {
+      cep = formatCep(cepMatch[1]);
+      text = text.slice(0, cepMatch.index).trim().replace(/[,\s]+$/g, '');
+    }
+    text = text.replace(/\s*[\/-]\s*[A-Za-z]{2}\s*$/, '').trim();
+
+    const parts = text
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (!parts.length) return null;
+
+    const street = parts[0];
+    let rest = parts.slice(1);
+    let number = '';
+    const numberIndex = rest.findIndex(
+      (part) => /^(?:n[ºo°.]?\s*)?\d+[A-Za-z]?$/i.test(part) || /^s\/?n$/i.test(part)
+    );
+    if (numberIndex >= 0) {
+      number = rest[numberIndex]
+        .replace(/^(?:n[ºo°.]?|n[uú]mero)\s*/i, '')
+        .trim();
+      rest = rest.filter((_, index) => index !== numberIndex);
+    }
+
+    let neighborhood = '';
+    let city = '';
+    if (rest.length === 1) {
+      city = rest[0];
+    } else if (rest.length >= 2) {
+      neighborhood = rest.slice(0, -1).join(', ');
+      city = rest[rest.length - 1];
+    }
+
+    return { cep, street, number, neighborhood, city };
+  }
+
+  function clearAutoAddressIfUnchanged() {
+    if (!state.autoAddressFields || !addressMatchesAuto()) return;
+    setAddressFieldValues({ cep: '', street: '', number: '', neighborhood: '', city: '' });
+    state.autoAddress = '';
+    state.autoAddressFields = null;
+    state.cepLookupDigits = '';
+    setCepStatus('');
+    resetTaxiQuoteIfAddressChanged();
+  }
+
   function fillTutorFromClient(client) {
     const nameInput = $('tutor-name');
-    const addressInput = $('address');
     if (client && client.name && (!nameInput.value.trim() || nameInput.value === state.autoName)) {
       nameInput.value = client.name;
       state.autoName = client.name;
@@ -332,11 +423,23 @@
     if (
       client &&
       client.address &&
-      (!addressInput.value.trim() || addressInput.value === state.autoAddress)
+      (!hasAnyAddressValue() || (state.autoAddress && addressMatchesAuto()))
     ) {
-      addressInput.value = client.address;
-      state.autoAddress = client.address;
-      clearInvalid(addressInput);
+      const parsed = parseStoredAddress(client.address);
+      if (parsed) {
+        setAddressFieldValues(parsed);
+        state.autoAddress = client.address;
+        state.autoAddressFields = addressFieldValues();
+        state.cepLookupDigits = cepDigits(parsed.cep);
+        ['cep', 'address-street', 'address-number', 'address-neighborhood', 'address-city'].forEach(
+          (id) => clearInvalid($(id))
+        );
+        setCepStatus(
+          parsed.cep ? 'Endereço preenchido pelo seu cadastro.' : '',
+          parsed.cep ? 'success' : ''
+        );
+        resetTaxiQuoteIfAddressChanged();
+      }
     }
   }
 
@@ -494,11 +597,7 @@
         nameInput.value = '';
         state.autoName = '';
       }
-      const addressInput = $('address');
-      if (addressInput && state.autoAddress && addressInput.value === state.autoAddress) {
-        addressInput.value = '';
-        state.autoAddress = '';
-      }
+      clearAutoAddressIfUnchanged();
     }
 
     if (!digits) {
@@ -623,8 +722,12 @@
   }
 
   /* --------------------------------------------------------------------------
-     Serviços (combobox múltiplo)
+     Serviços (seleção múltipla)
      -------------------------------------------------------------------------- */
+
+  function serviceKey(service) {
+    return Number(service.id);
+  }
 
   function serviceById(id) {
     return state.services.find((service) => Number(service.id) === Number(id)) || null;
@@ -661,6 +764,112 @@
     hint.classList.toggle('is-error', removedNames.length > 0);
   }
 
+  function createServiceOption(service) {
+    const label = document.createElement('label');
+    label.className = `service-option${service.isTaxi ? ' service-option-taxi' : ''}`;
+
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.className = 'service-option-check';
+    input.name = 'services';
+    input.value = String(service.id);
+    input.dataset.serviceId = String(service.id);
+    input.checked = state.selectedServices.has(serviceKey(service));
+    input.addEventListener('change', () => {
+      toggleService(service, input.checked);
+    });
+
+    const body = document.createElement('span');
+    body.className = 'service-option-body';
+
+    const head = document.createElement('span');
+    head.className = 'service-option-head';
+    const name = document.createElement('span');
+    name.className = 'service-option-name';
+    name.textContent = service.name;
+    head.appendChild(name);
+    if (service.isTaxi) {
+      const tag = document.createElement('span');
+      tag.className = 'service-option-tag';
+      tag.textContent = 'Serviço';
+      head.appendChild(tag);
+    }
+
+    const meta = document.createElement('span');
+    meta.className = 'service-option-meta';
+    const speciesText = service.isTaxi
+      ? 'Cães e gatos'
+      : SERVICE_SPECIES_LABELS[service.species || 'cao'] || '';
+    meta.textContent = [
+      service.isTaxi ? 'Busca e entrega do pet' : '',
+      service.isTaxi ? '' : service.categoryLabel,
+      service.priceLabel,
+      speciesText,
+    ]
+      .filter(Boolean)
+      .join(' • ');
+
+    body.appendChild(head);
+    if (meta.textContent) body.appendChild(meta);
+    label.appendChild(input);
+    label.appendChild(body);
+    label.classList.toggle('is-selected', input.checked);
+    return label;
+  }
+
+  function servicesEmptyElement(message) {
+    const empty = document.createElement('p');
+    empty.className = 'services-empty';
+    empty.textContent = message;
+    return empty;
+  }
+
+  function renderServices() {
+    const taxiContainer = $('taxi-service-options');
+    const otherContainer = $('other-services');
+    if (!taxiContainer || !otherContainer) return;
+    taxiContainer.replaceChildren();
+    otherContainer.replaceChildren();
+
+    if (!state.services.length) {
+      const message = state.servicesError || 'Carregando serviços...';
+      taxiContainer.appendChild(servicesEmptyElement(message));
+      otherContainer.appendChild(servicesEmptyElement(message));
+      return;
+    }
+
+    const available = availableServices();
+    const taxiServices = available.filter((service) => service.isTaxi);
+    const otherServices = available.filter((service) => !service.isTaxi);
+
+    if (taxiServices.length) {
+      taxiServices.forEach((service) => taxiContainer.appendChild(createServiceOption(service)));
+    } else {
+      taxiContainer.appendChild(servicesEmptyElement('Táxi Pet indisponível no momento.'));
+    }
+
+    if (otherServices.length) {
+      otherServices.forEach((service) => otherContainer.appendChild(createServiceOption(service)));
+    } else {
+      otherContainer.appendChild(
+        servicesEmptyElement(
+          selectedSpecies()
+            ? 'Nenhum serviço disponível para a espécie selecionada.'
+            : 'Nenhum serviço disponível no momento.'
+        )
+      );
+    }
+  }
+
+  function syncServiceOptionState() {
+    document.querySelectorAll('.service-option-check').forEach((input) => {
+      const selected = state.selectedServices.has(Number(input.dataset.serviceId));
+      input.checked = selected;
+      const label = input.closest('.service-option');
+      if (label) label.classList.toggle('is-selected', selected);
+    });
+  }
+
   function syncServicesWithSpecies({ announce = false } = {}) {
     const species = selectedSpecies();
     const removed = [];
@@ -670,7 +879,7 @@
         removed.push(service.name);
       }
     }
-    state.comboActiveIndex = 0;
+    renderServices();
     afterServicesChanged();
     updateServicesSpeciesHint(removed);
     if (announce && removed.length) {
@@ -689,173 +898,37 @@
   function updateTaxiVisibility() {
     const hasTaxi = hasSelectedTaxi();
     const field = $('taxi-field');
+    if (!field) return;
     field.hidden = !hasTaxi;
-    const address = $('address');
-    if (hasTaxi) {
-      address.setAttribute('aria-required', 'true');
-    } else {
-      address.removeAttribute('aria-required');
-      clearInvalid(address);
-      $('taxi-quote').hidden = true;
+    for (const id of ADDRESS_FIELD_IDS) {
+      const input = $(id);
+      if (!input) continue;
+      if (hasTaxi) {
+        input.setAttribute('aria-required', 'true');
+      } else {
+        input.removeAttribute('aria-required');
+        clearInvalid(input);
+      }
     }
-  }
-
-  function renderServiceChips() {
-    const container = $('services-chips');
-    container.replaceChildren();
-    for (const service of state.selectedServices.values()) {
-      const chip = document.createElement('span');
-      chip.className = 'service-chip';
-      const label = document.createElement('span');
-      label.textContent = service.name;
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.setAttribute('aria-label', `Remover ${service.name}`);
-      remove.textContent = '×';
-      remove.addEventListener('click', () => {
-        state.selectedServices.delete(service.id);
-        afterServicesChanged();
-      });
-      chip.appendChild(label);
-      chip.appendChild(remove);
-      container.appendChild(chip);
+    if (!hasTaxi) {
+      state.quote = null;
+      state.quoteAddress = '';
+      hideTaxiQuote();
     }
   }
 
   function afterServicesChanged() {
-    renderServiceChips();
+    syncServiceOptionState();
     updateTaxiVisibility();
     updateSummary();
-    clearInvalid($('services-input'));
-    if (!$('services-listbox').hidden) renderServiceOptions();
+    clearInvalid($('services-group'));
   }
 
-  function toggleService(service) {
-    if (state.selectedServices.has(service.id)) {
-      state.selectedServices.delete(service.id);
-    } else {
-      state.selectedServices.set(service.id, service);
-    }
-    const input = $('services-input');
-    input.value = '';
-    state.comboActiveIndex = 0;
+  function toggleService(service, checked) {
+    const key = serviceKey(service);
+    if (checked) state.selectedServices.set(key, service);
+    else state.selectedServices.delete(key);
     afterServicesChanged();
-    if (!state.comboOpen) openCombo();
-    renderServiceOptions();
-  }
-
-  function filteredServiceList() {
-    const query = normalizeText($('services-input').value);
-    const available = availableServices();
-    if (!query) return available;
-    return available.filter((service) => {
-      const haystack = normalizeText(
-        `${service.name} ${service.categoryLabel || ''} ${service.description || ''}`
-      );
-      return haystack.includes(query);
-    });
-  }
-
-  function updateComboActiveDescendant() {
-    const input = $('services-input');
-    if (!state.comboOpen || !state.filteredServices.length) {
-      input.removeAttribute('aria-activedescendant');
-      return;
-    }
-    const active = state.filteredServices[state.comboActiveIndex];
-    if (active) input.setAttribute('aria-activedescendant', `service-option-${active.id}`);
-    else input.removeAttribute('aria-activedescendant');
-  }
-
-  function renderServiceOptions() {
-    const list = $('services-listbox');
-    const input = $('services-input');
-    state.filteredServices = filteredServiceList();
-    if (state.comboActiveIndex >= state.filteredServices.length) {
-      state.comboActiveIndex = Math.max(0, state.filteredServices.length - 1);
-    }
-    if (state.comboActiveIndex < 0) state.comboActiveIndex = 0;
-
-    list.replaceChildren();
-    if (!state.services.length) {
-      const empty = document.createElement('li');
-      empty.className = 'combo-empty';
-      empty.textContent = 'Carregando serviços...';
-      list.appendChild(empty);
-      updateComboActiveDescendant();
-      return;
-    }
-    if (!state.filteredServices.length) {
-      const empty = document.createElement('li');
-      empty.className = 'combo-empty';
-      const hasQuery = Boolean($('services-input').value.trim());
-      empty.textContent = hasQuery
-        ? 'Nenhum serviço encontrado com esse nome para a espécie selecionada.'
-        : selectedSpecies()
-        ? 'Nenhum serviço disponível para a espécie selecionada.'
-        : 'Nenhum serviço disponível no momento.';
-      list.appendChild(empty);
-      updateComboActiveDescendant();
-      return;
-    }
-
-    state.filteredServices.forEach((service, index) => {
-      const option = document.createElement('li');
-      option.className = `combo-option${index === state.comboActiveIndex ? ' is-active' : ''}`;
-      option.id = `service-option-${service.id}`;
-      option.setAttribute('role', 'option');
-      option.setAttribute('aria-selected', String(state.selectedServices.has(service.id)));
-
-      const check = document.createElement('span');
-      check.className = 'combo-check';
-      check.setAttribute('aria-hidden', 'true');
-      check.textContent = state.selectedServices.has(service.id) ? '✓' : '';
-
-      const body = document.createElement('span');
-      body.className = 'combo-option-body';
-      const name = document.createElement('span');
-      name.className = 'combo-option-name';
-      name.textContent = service.name;
-      const meta = document.createElement('span');
-      meta.className = 'combo-option-meta';
-      const speciesText = service.isTaxi
-        ? 'Táxi Pet • cães e gatos'
-        : SERVICE_SPECIES_LABELS[service.species || 'cao'] || '';
-      meta.textContent = [service.categoryLabel, service.priceLabel, speciesText]
-        .filter(Boolean)
-        .join(' • ');
-      body.appendChild(name);
-      if (meta.textContent) body.appendChild(meta);
-
-      option.appendChild(check);
-      option.appendChild(body);
-      option.addEventListener('mousedown', (event) => event.preventDefault());
-      option.addEventListener('click', () => toggleService(service));
-      list.appendChild(option);
-    });
-
-    updateComboActiveDescendant();
-    const activeOption = list.querySelector('.combo-option.is-active');
-    if (activeOption) {
-      const top = activeOption.offsetTop;
-      const bottom = top + activeOption.offsetHeight;
-      if (top < list.scrollTop) list.scrollTop = top;
-      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
-    }
-  }
-
-  function openCombo() {
-    state.comboOpen = true;
-    $('services-listbox').hidden = false;
-    $('services-input').setAttribute('aria-expanded', 'true');
-    renderServiceOptions();
-  }
-
-  function closeCombo() {
-    state.comboOpen = false;
-    $('services-listbox').hidden = true;
-    $('services-input').setAttribute('aria-expanded', 'false');
-    $('services-input').removeAttribute('aria-activedescendant');
   }
 
   function applyInitialServicesFromUrl() {
@@ -866,7 +939,7 @@
       .filter((value) => Number.isInteger(value) && value > 0);
     for (const id of rawItems) {
       const service = serviceById(id);
-      if (service) state.selectedServices.set(service.id, service);
+      if (service) state.selectedServices.set(serviceKey(service), service);
     }
 
     // Links "Agendar" dos cards já identificam a espécie quando o serviço é
@@ -889,7 +962,6 @@
       if (input) input.checked = true;
     }
 
-    if (state.selectedServices.size) afterServicesChanged();
     syncServicesWithSpecies();
   }
 
@@ -897,24 +969,119 @@
     try {
       const data = await apiGet('/api/services');
       state.services = Array.isArray(data.services) ? data.services : [];
+      state.servicesError = '';
       applyInitialServicesFromUrl();
-      updateServicesSpeciesHint();
-      if (state.comboOpen) renderServiceOptions();
     } catch (error) {
       state.services = [];
-      const list = $('services-listbox');
-      list.replaceChildren();
-      const item = document.createElement('li');
-      item.className = 'combo-empty';
-      item.textContent = error.message || 'Não foi possível carregar os serviços.';
-      list.appendChild(item);
+      state.servicesError = error.message || 'Não foi possível carregar os serviços.';
+      renderServices();
       showFeedback('Não foi possível carregar o catálogo de serviços. Recarregue a página e tente novamente.');
     }
   }
 
   /* --------------------------------------------------------------------------
-     Táxi Pet
+     Táxi Pet e endereço
      -------------------------------------------------------------------------- */
+
+  function setCepStatus(message, type = '') {
+    const el = $('cep-status');
+    if (!el) return;
+    el.textContent = message || '';
+    el.className = `agenda-hint${type ? ` is-${type}` : ''}`;
+  }
+
+  function composeTaxiAddress() {
+    const cep = formatCep($('cep').value);
+    const street = $('address-street').value.trim();
+    const number = $('address-number').value.trim();
+    const neighborhood = $('address-neighborhood').value.trim();
+    const city = $('address-city').value.trim();
+    const streetLine = [street, number].filter(Boolean).join(', ');
+    const cityLine = city ? `${city}/RS` : 'RS';
+    return [streetLine, neighborhood, cityLine, cep ? `CEP ${cep}` : '']
+      .filter(Boolean)
+      .join(', ');
+  }
+
+  function resetTaxiQuoteIfAddressChanged() {
+    if (state.quote && composeTaxiAddress() !== state.quoteAddress) {
+      state.quote = null;
+      state.quoteAddress = '';
+      hideTaxiQuote();
+    }
+  }
+
+  function validateTaxiAddress() {
+    const checks = [
+      {
+        el: $('cep'),
+        valid: cepDigits($('cep').value).length === 8,
+        error: 'Informe o CEP com 8 dígitos para o endereço do Táxi Pet.',
+      },
+      {
+        el: $('address-street'),
+        valid: $('address-street').value.trim().length >= 2,
+        error: 'Informe a rua do endereço para o Táxi Pet.',
+      },
+      {
+        el: $('address-number'),
+        valid: $('address-number').value.trim().length >= 1,
+        error: 'Informe o número do endereço para o Táxi Pet.',
+      },
+      {
+        el: $('address-neighborhood'),
+        valid: $('address-neighborhood').value.trim().length >= 2,
+        error: 'Informe o bairro do endereço para o Táxi Pet.',
+      },
+      {
+        el: $('address-city'),
+        valid: $('address-city').value.trim().length >= 2,
+        error: 'Informe a cidade do endereço para o Táxi Pet.',
+      },
+    ];
+    let firstError = null;
+    for (const check of checks) {
+      if (check.valid) {
+        clearInvalid(check.el);
+      } else {
+        markInvalid(check.el);
+        if (!firstError) firstError = { error: check.error, focus: check.el };
+      }
+    }
+    return firstError;
+  }
+
+  async function lookupCep(digits) {
+    if (!/^\d{8}$/.test(digits)) return;
+    const requestId = ++state.cepRequestId;
+    state.cepLookupDigits = digits;
+    setCepStatus('Buscando endereço pelo CEP...');
+    try {
+      const data = await apiGet(`/api/cep?cep=${encodeURIComponent(digits)}`);
+      if (requestId !== state.cepRequestId) return;
+      const address = data.address || {};
+      if (address.state && address.state !== 'RS') {
+        state.cepLookupDigits = '';
+        markInvalid($('cep'));
+        setCepStatus('Atendemos apenas endereços no Rio Grande do Sul (RS).', 'error');
+        return;
+      }
+      $('address-street').value = address.street || '';
+      $('address-neighborhood').value = address.neighborhood || '';
+      $('address-city').value = address.city || '';
+      ADDRESS_FIELD_IDS.forEach((id) => clearInvalid($(id)));
+      resetTaxiQuoteIfAddressChanged();
+      setCepStatus('Endereço preenchido automaticamente pelo CEP.', 'success');
+    } catch (error) {
+      if (requestId !== state.cepRequestId) return;
+      state.cepLookupDigits = '';
+      if (error.status === 404 || error.code === 'CEP_NOT_FOUND') markInvalid($('cep'));
+      setCepStatus(
+        error.message || 'Não foi possível consultar o CEP agora. Preencha o endereço manualmente.',
+        'error'
+      );
+    }
+  }
 
   function hideTaxiQuote() {
     const el = $('taxi-quote');
@@ -975,15 +1142,13 @@
   }
 
   async function requestTaxiQuote() {
-    const addressInput = $('address');
-    const address = addressInput.value.trim();
-    if (address.length < 5) {
-      markInvalid(addressInput);
-      showFeedback('Informe o endereço completo com rua, número, bairro e cidade para o Táxi Pet.');
-      addressInput.focus();
+    const validation = validateTaxiAddress();
+    if (validation) {
+      showFeedback(validation.error);
+      if (validation.focus) validation.focus.focus();
       return;
     }
-    clearInvalid(addressInput);
+    const address = composeTaxiAddress();
     const button = $('taxi-quote-btn');
     button.disabled = true;
     button.textContent = 'Calculando...';
@@ -1381,7 +1546,6 @@
     const phoneInput = $('phone');
     const tutorInput = $('tutor-name');
     const petInput = $('pet-name');
-    const addressInput = $('address');
 
     const digits = phoneDigits(phoneInput.value);
     if (!isValidPhoneDigits(digits)) {
@@ -1428,32 +1592,33 @@
         focus: document.querySelector('input[name="size"]'),
       };
     }
+    const servicesGroup = $('services-group');
+    const firstServiceInput = document.querySelector('#services-group .service-option-check');
     if (!state.selectedServices.size) {
-      const servicesInput = $('services-input');
-      markInvalid(servicesInput);
-      return { error: 'Selecione ao menos um serviço desejado.', focus: servicesInput };
+      markInvalid(servicesGroup);
+      return {
+        error: 'Selecione ao menos um serviço desejado (ou o Táxi Pet).',
+        focus: firstServiceInput,
+      };
     }
     const incompatible = [...state.selectedServices.values()].find(
       (service) => !serviceSupportsSpecies(service, speciesInput.value)
     );
     if (incompatible) {
-      const servicesInput = $('services-input');
-      markInvalid(servicesInput);
+      markInvalid(servicesGroup);
       return {
         error: `O serviço “${incompatible.name}” não está disponível para ${
           speciesInput.value === 'gato' ? 'gatos' : 'cães'
         }. Escolha serviços compatíveis com a espécie.`,
-        focus: servicesInput,
+        focus: firstServiceInput,
       };
     }
     const hasTaxi = hasSelectedTaxi();
-    const address = addressInput.value.trim();
-    if (hasTaxi && address.length < 5) {
-      markInvalid(addressInput);
-      return {
-        error: 'Informe o endereço completo (rua, número, bairro e cidade) para o Táxi Pet.',
-        focus: addressInput,
-      };
+    let address = '';
+    if (hasTaxi) {
+      const validation = validateTaxiAddress();
+      if (validation) return validation;
+      address = composeTaxiAddress();
     }
     if (!state.selectedDate) {
       const firstDate = $('date-strip').querySelector('.date-day:not(:disabled)');
@@ -1657,11 +1822,12 @@
     showFeedback('');
     clearFormErrors();
 
-    clearPetFields();
     state.selectedServices.clear();
-    renderServiceChips();
-    $('services-input').value = '';
-    closeCombo();
+    clearPetFields();
+    clearTimeout(state.cepTimer);
+    state.cepRequestId += 1;
+    state.cepLookupDigits = '';
+    setCepStatus('');
     updateTaxiVisibility();
     hideTaxiQuote();
     state.quote = null;
@@ -1772,73 +1938,38 @@
       });
     }
 
-    const address = $('address');
-    address.addEventListener('input', () => {
-      clearInvalid(address);
-      if (state.quote && address.value.trim() !== state.quoteAddress) {
-        state.quote = null;
-        hideTaxiQuote();
-      }
-    });
-    $('taxi-quote-btn').addEventListener('click', requestTaxiQuote);
-
-    const servicesInput = $('services-input');
-    servicesInput.addEventListener('focus', openCombo);
-    servicesInput.addEventListener('click', openCombo);
-    servicesInput.addEventListener('input', () => {
-      state.comboActiveIndex = 0;
-      clearInvalid(servicesInput);
-      if (!state.comboOpen) openCombo();
-      else renderServiceOptions();
-    });
-    servicesInput.addEventListener('keydown', (event) => {
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        if (!state.comboOpen) {
-          openCombo();
-          return;
+    const cepInput = $('cep');
+    cepInput.addEventListener('input', () => {
+      cepInput.value = formatCep(cepInput.value);
+      clearInvalid(cepInput);
+      const digits = cepDigits(cepInput.value);
+      clearTimeout(state.cepTimer);
+      if (digits.length === 8) {
+        if (digits !== state.cepLookupDigits) {
+          state.cepTimer = setTimeout(() => lookupCep(digits), 250);
         }
-        if (!state.filteredServices.length) return;
-        state.comboActiveIndex = (state.comboActiveIndex + 1) % state.filteredServices.length;
-        renderServiceOptions();
-      } else if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        if (!state.comboOpen) {
-          openCombo();
-          return;
-        }
-        if (!state.filteredServices.length) return;
-        state.comboActiveIndex =
-          (state.comboActiveIndex - 1 + state.filteredServices.length) %
-          state.filteredServices.length;
-        renderServiceOptions();
-      } else if (event.key === 'Enter') {
-        if (state.comboOpen && state.filteredServices.length) {
-          event.preventDefault();
-          const service = state.filteredServices[state.comboActiveIndex];
-          if (service) toggleService(service);
-        }
-      } else if (event.key === 'Escape') {
-        if (state.comboOpen) {
-          event.preventDefault();
-          closeCombo();
-        }
-      } else if (event.key === 'Tab') {
-        closeCombo();
-      }
-    });
-    $('services-toggle').addEventListener('click', () => {
-      if (state.comboOpen) {
-        closeCombo();
       } else {
-        openCombo();
-        servicesInput.focus();
+        state.cepRequestId += 1;
+        state.cepLookupDigits = '';
+        setCepStatus('');
+      }
+      resetTaxiQuoteIfAddressChanged();
+    });
+    cepInput.addEventListener('blur', () => {
+      const digits = cepDigits(cepInput.value);
+      if (digits.length === 8 && digits !== state.cepLookupDigits) {
+        clearTimeout(state.cepTimer);
+        lookupCep(digits);
       }
     });
-    document.addEventListener('click', (event) => {
-      const combo = $('services-combo');
-      if (state.comboOpen && combo && !combo.contains(event.target)) closeCombo();
-    });
+    for (const id of ['address-street', 'address-number', 'address-neighborhood', 'address-city']) {
+      const input = $(id);
+      input.addEventListener('input', () => {
+        clearInvalid(input);
+        resetTaxiQuoteIfAddressChanged();
+      });
+    }
+    $('taxi-quote-btn').addEventListener('click', requestTaxiQuote);
 
     $('load-more-days').addEventListener('click', loadMoreDays);
     $('new-booking-btn').addEventListener('click', startNewBooking);

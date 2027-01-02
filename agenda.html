@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/img/icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="/css/palette.min.css?v=20261230-4" />
   <link rel="stylesheet" href="/css/styles.min.css?v=20261230-4" />
-  <link rel="stylesheet" href="/css/agenda.min.css?v=20261230-4" />
+  <link rel="stylesheet" href="/css/agenda.min.css?v=20270102-1" />
 </head>
 <body class="agenda-page">
   <header class="site-header">
@@ -121,27 +121,6 @@
                 </div>
               </div>
 
-              <div class="agenda-field full taxi-field" id="taxi-field" hidden>
-                <label for="address">Endereço para o Táxi Pet *</label>
-                <div class="agenda-taxi-row">
-                  <input
-                    type="text"
-                    id="address"
-                    name="address"
-                    autocomplete="street-address"
-                    placeholder="Ex.: Rua das Flores, 120, Centro, Alvorada/RS"
-                    maxlength="250"
-                  />
-                  <button type="button" class="btn btn-outline-gold btn-sm" id="taxi-quote-btn">
-                    Calcular valor
-                  </button>
-                </div>
-                <p class="agenda-hint">
-                  Informe rua, número, bairro e cidade. O valor já inclui ida e volta: até 5 km R$ 15,00;
-                  acima de 5 até 10 km R$ 20,00; acima de 10 até 15 km R$ 30,00. Acima de 15 km: A consultar.
-                </p>
-                <div class="taxi-quote" id="taxi-quote" hidden aria-live="polite"></div>
-              </div>
             </div>
           </div>
 
@@ -235,37 +214,134 @@
           <div class="agenda-step">
             <h2 class="agenda-step-title"><span class="agenda-step-number">3</span> Serviços desejados</h2>
 
-            <div class="agenda-field full">
-              <label for="services-input" id="services-label">Serviços desejados *</label>
-              <div class="combo" id="services-combo">
-                <div class="combo-control">
-                  <input
-                    type="text"
-                    id="services-input"
-                    role="combobox"
-                    aria-autocomplete="list"
-                    aria-expanded="false"
-                    aria-controls="services-listbox"
-                    aria-labelledby="services-label"
-                    autocomplete="off"
-                    placeholder="Busque e selecione um ou mais serviços"
-                  />
-                  <button type="button" class="combo-toggle" id="services-toggle" aria-label="Mostrar lista de serviços" tabindex="-1">▾</button>
+            <div class="services-group" id="services-group">
+              <div class="service-section">
+                <div class="service-section-head">
+                  <span class="service-section-title" id="taxi-service-label">Táxi Pet</span>
+                  <span class="service-section-hint">Serviço opcional de busca e entrega do pet.</span>
                 </div>
-                <ul
-                  class="combo-list"
-                  id="services-listbox"
-                  role="listbox"
-                  aria-multiselectable="true"
-                  aria-labelledby="services-label"
-                  hidden
-                ></ul>
+                <div
+                  class="service-options service-options-taxi"
+                  id="taxi-service-options"
+                  role="group"
+                  aria-labelledby="taxi-service-label"
+                >
+                  <p class="services-empty">Carregando serviços...</p>
+                </div>
               </div>
-              <div class="combo-chips" id="services-chips" aria-live="polite"></div>
-              <p class="agenda-hint" id="services-species-hint" aria-live="polite">
-                Selecione a espécie do pet para filtrar os serviços compatíveis.
-              </p>
-              <p class="agenda-hint">Você pode escolher mais de um serviço, por exemplo Banho + Tosa e Corte de Unha.</p>
+
+              <div class="agenda-field full taxi-field" id="taxi-field" hidden>
+                <div class="taxi-field-heading">
+                  <span class="taxi-field-title" id="taxi-address-title">Endereço para o Táxi Pet *</span>
+                  <span class="agenda-hint">
+                    Digite o CEP para preencher rua, bairro e cidade automaticamente.
+                  </span>
+                </div>
+                <div class="agenda-grid agenda-address-grid" role="group" aria-labelledby="taxi-address-title">
+                  <div class="agenda-field">
+                    <label for="cep">CEP *</label>
+                    <input
+                      type="text"
+                      id="cep"
+                      name="cep"
+                      inputmode="numeric"
+                      autocomplete="postal-code"
+                      placeholder="00000-000"
+                      maxlength="9"
+                    />
+                    <p class="agenda-hint" id="cep-status" aria-live="polite"></p>
+                  </div>
+
+                  <div class="agenda-field">
+                    <label for="address-number">Número *</label>
+                    <input
+                      type="text"
+                      id="address-number"
+                      name="addressNumber"
+                      autocomplete="off"
+                      placeholder="Ex.: 120"
+                      maxlength="20"
+                    />
+                  </div>
+
+                  <div class="agenda-field">
+                    <label for="address-street">Rua *</label>
+                    <input
+                      type="text"
+                      id="address-street"
+                      name="addressStreet"
+                      autocomplete="address-line1"
+                      placeholder="Ex.: Rua das Flores"
+                      maxlength="150"
+                    />
+                  </div>
+
+                  <div class="agenda-field">
+                    <label for="address-neighborhood">Bairro *</label>
+                    <input
+                      type="text"
+                      id="address-neighborhood"
+                      name="addressNeighborhood"
+                      autocomplete="address-line2"
+                      placeholder="Ex.: Centro"
+                      maxlength="100"
+                    />
+                  </div>
+
+                  <div class="agenda-field">
+                    <label for="address-city">Cidade *</label>
+                    <input
+                      type="text"
+                      id="address-city"
+                      name="addressCity"
+                      autocomplete="address-level2"
+                      placeholder="Ex.: Alvorada"
+                      maxlength="100"
+                    />
+                  </div>
+
+                  <div class="agenda-field">
+                    <label for="address-state">Estado *</label>
+                    <input
+                      type="text"
+                      id="address-state"
+                      name="addressState"
+                      value="RS"
+                      readonly
+                      aria-readonly="true"
+                    />
+                    <p class="agenda-hint">Rio Grande do Sul</p>
+                  </div>
+                </div>
+                <div class="agenda-taxi-actions">
+                  <button type="button" class="btn btn-outline-gold btn-sm" id="taxi-quote-btn">
+                    Calcular valor
+                  </button>
+                </div>
+                <p class="agenda-hint">
+                  O valor já inclui ida e volta: até 5 km R$ 15,00; acima de 5 até 10 km R$ 20,00;
+                  acima de 10 até 15 km R$ 30,00. Acima de 15 km: A consultar.
+                </p>
+                <div class="taxi-quote" id="taxi-quote" hidden aria-live="polite"></div>
+              </div>
+
+              <div class="service-section">
+                <div class="service-section-head">
+                  <span class="service-section-title" id="other-services-label">Demais serviços *</span>
+                  <span class="agenda-hint service-section-hint" id="services-species-hint" aria-live="polite">
+                    Selecione a espécie do pet para filtrar os serviços compatíveis.
+                  </span>
+                </div>
+                <div
+                  class="service-options"
+                  id="other-services"
+                  role="group"
+                  aria-labelledby="other-services-label"
+                >
+                  <p class="services-empty">Carregando serviços...</p>
+                </div>
+                <p class="agenda-hint">Você pode marcar mais de um serviço, por exemplo Banho + Tosa e Corte de Unha.</p>
+              </div>
             </div>
           </div>
 
@@ -391,6 +467,6 @@
   </footer>
 
   <script src="/js/pow.min.js?v=20261230-4"></script>
-  <script src="/js/agenda.min.js?v=20261230-4"></script>
+  <script src="/js/agenda.min.js?v=20270102-1"></script>
 </body>
 </html>

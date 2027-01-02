@@ -1312,6 +1312,62 @@ test('painel configura horários, antecedências e datas bloqueadas', async () =
   assert.equal(restored.hours.find((row) => row.weekday === 1).openTime, '09:00');
 });
 
+test('consulta de CEP retorna endereço normalizado para preenchimento automático', async () => {
+  const originalFetch = globalThis.fetch;
+  const requested = [];
+
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.hostname === 'viacep.com.br') {
+      requested.push(url.pathname);
+      if (url.pathname === '/ws/01001000/json/') {
+        return new Response(
+          JSON.stringify({
+            cep: '01001-000',
+            logradouro: 'Praça da Sé',
+            complemento: 'lado ímpar',
+            bairro: 'Sé',
+            localidade: 'São Paulo',
+            uf: 'SP',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.pathname === '/ws/99999999/json/') {
+        return new Response(JSON.stringify({ erro: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    }
+    return originalFetch(input, init);
+  };
+
+  try {
+    const found = await call('GET', '/api/cep?cep=01001-000');
+    assert.equal(found.status, 200, found.error);
+    assert.equal(found.ok, true);
+    assert.deepEqual(found.address, {
+      cep: '01001-000',
+      street: 'Praça da Sé',
+      neighborhood: 'Sé',
+      city: 'São Paulo',
+      state: 'SP',
+    });
+
+    const notFound = await call('GET', '/api/cep?cep=99999-999');
+    assert.equal(notFound.status, 404);
+    assert.equal(notFound.code, 'CEP_NOT_FOUND');
+
+    const invalid = await call('GET', '/api/cep?cep=123');
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.code, 'INVALID_CEP');
+    assert.equal(requested.length, 2, requested.join(', '));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('Táxi Pet ignora complemento e tenta endereço sem bairro antes de falhar', async () => {
   const address =
     'Rua Vereador Serapião Goulart, 282 apto 402 bairro Bela Vista cidade Alvorada RS';
